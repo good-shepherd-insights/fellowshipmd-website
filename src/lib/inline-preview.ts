@@ -1,5 +1,6 @@
 import { ready, isLivePreviewEvent, mergeData } from "@payloadcms/live-preview";
 import type { SiteGlobals, Page } from "./payload";
+import { localizeHref } from "./links";
 
 // Frontend half of the click-to-edit bridge (see the CMS repo's src/admin/InlinePreviewBridge.tsx
 // for the admin-side half). Only ever runs when this page is embedded inside
@@ -50,13 +51,14 @@ interface InlinePreviewOptions {
   serverURL: string;
   initialData: SiteGlobals | Page;
   locale: string;
+  defaultLocale: string;
   globalSlug: string;
   collection?: "globals" | "pages";
   id?: string | number;
   initialGlobalData?: SiteGlobals;
 }
 
-export function initInlinePreview({ serverURL, initialData, locale, globalSlug, collection = "globals", id, initialGlobalData }: InlinePreviewOptions) {
+export function initInlinePreview({ serverURL, initialData, locale, defaultLocale, globalSlug, collection = "globals", id, initialGlobalData }: InlinePreviewOptions) {
   const embedded = window.parent !== window || Boolean(window.opener);
   if (!embedded) return;
 
@@ -118,7 +120,7 @@ export function initInlinePreview({ serverURL, initialData, locale, globalSlug, 
 
     document.querySelectorAll<HTMLAnchorElement>("[data-live-sync-href]").forEach((el) => {
       const value = getLiveValue(el.dataset.liveSyncHref!);
-      if (typeof value === "string") el.href = value;
+      if (typeof value === "string") el.href = localizeHref(value, locale, defaultLocale);
     });
   };
 
