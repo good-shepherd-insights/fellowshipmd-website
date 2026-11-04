@@ -7,3 +7,7 @@ export const localizeLinks = <T>(data: T, locale: string, defaultLocale: string)
   JSON.parse(JSON.stringify(data), function (this: object, key: string, value: unknown) {
     return typeof value === "string" && /^(href|\w+Href)$/.test(key) && !("code" in this) ? localizeHref(value, locale, defaultLocale) : value;
   });
+
+// Rich text arrives from the CMS as HTML whose links Payload writes as ` href="…"`.
+export const localizeHtml = (html: string, locale: string, defaultLocale: string) =>
+  html.replace(/ href="([^"]*)"/g, (_, href: string) => ` href="${localizeHref(href, locale, defaultLocale)}"`);

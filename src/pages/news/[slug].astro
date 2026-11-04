@@ -1,0 +1,16 @@
+---
+import PostView from "../../components/PostView.astro";
+import { i18n } from "astro:config/client";
+import { getPosts, type Post } from "../../lib/payload";
+
+export async function getStaticPaths() {
+  if (!i18n) throw new Error("astro:config/client has no i18n config — check astro.config.mjs's i18n block.");
+  const posts = await getPosts(i18n.defaultLocale);
+  return posts.map((post) => ({ params: { slug: post.slug }, props: { post, posts } }));
+}
+
+if (!i18n) throw new Error("astro:config/client has no i18n config — check astro.config.mjs's i18n block.");
+const { post, posts } = Astro.props as { post: Post; posts: Post[] };
+---
+
+<PostView locale={i18n.defaultLocale} post={post} posts={posts} />

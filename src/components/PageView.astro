@@ -1,19 +1,26 @@
 ---
 import Layout from "../layouts/Layout.astro";
 import InlinePreviewBootstrap from "./InlinePreviewBootstrap.astro";
-import { getSiteGlobals, cmsOrigin as payloadURL, globalSlug as payloadGlobalSlug, type Page } from "../lib/payload";
+import { getSiteGlobals, cmsOrigin as payloadURL, globalSlug as payloadGlobalSlug, type Page, type PageSection, type Post } from "../lib/payload";
 import { isSharedSection } from "@good-shepherd-insights/website-components/core";
 import { SectionRenderer } from "@good-shepherd-insights/website-components/react";
 import { i18n } from "astro:config/client";
 import { localizeLinks } from "../lib/links";
 
+// Posts render through this view too: PostView passes the post as `page`
+// and its fixed sections as `main` (each with its live-preview path prefix).
 interface Props {
   locale: string;
   slug: string;
-  page: Page;
+  page: Page | Post;
+  collection?: "pages" | "posts";
+  description?: string;
+  main?: { section: PageSection; prefix: string }[];
+  headHtml?: string;
+  paths?: { locale: string; path: string }[];
 }
 
-const { locale, page: content } = Astro.props;
+const { locale, page: content, collection = "pages" } = Astro.props;
 const site = await getSiteGlobals(locale);
 if (!i18n) throw new Error("astro:config/client has no i18n config — check astro.config.mjs's i18n block.");
 const { defaultLocale } = i18n;
@@ -34,7 +41,8 @@ const skipToContentLabel = "Skip to main content";
 // else renders after, via Layout.astro's named "navbar"/"footer" slots —
 // not array order. Adjust the `blockType === "navbar"` check below if
 // this project's real header component uses a different block type.
-const hiddenIds = new Set((content.hiddenGlobalComponents ?? []).map(String));
+const hiddenIds = new Set(("hiddenGlobalComponents" in content ? content.hiddenGlobalComponents ?? [] : []).map(String));
+const mainEntries = localize(Astro.props.main ?? ("sections" in content ? content.sections : []).map((section, index) => ({ section, prefix: `sections.${index}` })));
 const globalSectionEntries = site.components.flatMap((entry, componentIndex) => {
   const resolved = entry.component;
   if (!resolved || typeof resolved !== "object") return [];
@@ -45,7 +53,8 @@ const navbarEntries = globalSectionEntries.filter(({ section }) => section.block
 const footerEntries = globalSectionEntries.filter(({ section }) => section.blockType !== "navbar");
 ---
 
-<Layout title={title} description={content.title} locale={locale} favicon={site.brand.favicon?.url} image={site.brand.logo?.url} imageAlt={site.brand.logoAlt ?? ""} jsonLd={{}}>
+<Layout title={title} description={Astro.props.description ?? content.title} locale={locale} favicon={site.brand.favicon?.url} image={site.brand.logo?.url} imageAlt={site.brand.logoAlt ?? ""} jsonLd={{}} paths={Astro.props.paths}>
+  {Astro.props.headHtml && <Fragment slot="head" set:html={Astro.props.headHtml} />}
   <Fragment slot="navbar">
     {skipToContentLabel && <a class="skip-link" href="#main-content">{skipToContentLabel}</a>}
     {navbarEntries.map(({ componentIndex, sectionIndex, section }) => {
@@ -58,10 +67,9 @@ const footerEntries = globalSectionEntries.filter(({ section }) => section.block
       );
     })}
   </Fragment>
-  <div data-inline-preview-root data-payload-server-url={payloadURL} data-payload-global-slug={payloadGlobalSlug} data-payload-collection="pages" data-payload-id={content.id} data-locale={locale}>
+  <div data-inline-preview-root data-payload-server-url={payloadURL} data-payload-global-slug={payloadGlobalSlug} data-payload-collection={collection} data-payload-id={content.id} data-locale={locale}>
     <main id="main-content" tabindex="-1">
-      {localize(content.sections).map((section, index) => {
-        const prefix = `sections.${index}`;
+      {mainEntries.map(({ section, prefix }, index) => {
         if (isSharedSection(section)) return <SectionRenderer section={section} pathPrefix={prefix} />;
         return (
           <section data-section={section.blockType} data-section-index={index}>
@@ -84,4 +92,4 @@ const footerEntries = globalSectionEntries.filter(({ section }) => section.block
   </Fragment>
 </Layout>
 
-<InlinePreviewBootstrap collection="pages" id={content.id} initialData={content} initialGlobalData={site} locale={locale} defaultLocale={defaultLocale} globalSlug={payloadGlobalSlug} />
+<InlinePreviewBootstrap collection={collection} id={content.id} initialData={content} initialGlobalData={site} locale={locale} defaultLocale={defaultLocale} globalSlug={payloadGlobalSlug} />
