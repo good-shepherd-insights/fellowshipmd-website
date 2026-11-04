@@ -7,11 +7,12 @@ interface Props {
   initialData: SiteGlobals | Page;
   initialGlobalData?: SiteGlobals;
   locale: string;
+  defaultLocale: string;
   globalSlug: string;
 }
 
-const { collection = "globals", id, initialData, initialGlobalData, locale, globalSlug } = Astro.props;
-const config = JSON.stringify({ collection, id, initialData, initialGlobalData, locale, globalSlug });
+const { collection = "globals", id, initialData, initialGlobalData, locale, defaultLocale, globalSlug } = Astro.props;
+const config = JSON.stringify({ collection, id, initialData, initialGlobalData, locale, defaultLocale, globalSlug });
 ---
 {/*
   Previously this data was passed to the bootstrap script via
@@ -40,9 +41,9 @@ const config = JSON.stringify({ collection, id, initialData, initialGlobalData, 
   const embedded = window.parent !== window || Boolean(window.opener);
 
   if (configEl && embedded && document.referrer) {
-    const { collection, id, initialData, initialGlobalData, locale, globalSlug } =
+    const { collection, id, initialData, initialGlobalData, locale, defaultLocale, globalSlug } =
       JSON.parse(configEl.dataset.inlinePreviewConfig!);
     const serverURL = new URL(document.referrer).origin;
-    initInlinePreview({ serverURL, locale, initialData, initialGlobalData, collection, id, globalSlug });
+    initInlinePreview({ serverURL, locale, defaultLocale, initialData, initialGlobalData, collection, id, globalSlug });
   }
 </script>

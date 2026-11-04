@@ -4,6 +4,8 @@ import InlinePreviewBootstrap from "./InlinePreviewBootstrap.astro";
 import { getSiteGlobals, cmsOrigin as payloadURL, globalSlug as payloadGlobalSlug, type Page } from "../lib/payload";
 import { isSharedSection } from "@good-shepherd-insights/website-components/core";
 import { SectionRenderer } from "@good-shepherd-insights/website-components/react";
+import { i18n } from "astro:config/client";
+import { localizeLinks } from "../lib/links";
 
 interface Props {
   locale: string;
@@ -13,6 +15,10 @@ interface Props {
 
 const { locale, page: content } = Astro.props;
 const site = await getSiteGlobals(locale);
+if (!i18n) throw new Error("astro:config/client has no i18n config — check astro.config.mjs's i18n block.");
+const { defaultLocale } = i18n;
+// Only the rendered copy: the preview saves from the raw data, so localized links must never reach the CMS.
+const localize = <T,>(data: T) => localizeLinks(data, locale, defaultLocale);
 const title = content.metadata.titleTemplate.replace("{title}", content.title);
 // Real, standard skip-navigation link text — not CMS content. A prior
 // "accessibility" global group backed this via a CMS field, but 4 of its
@@ -33,7 +39,7 @@ const globalSectionEntries = site.components.flatMap((entry, componentIndex) => 
   const resolved = entry.component;
   if (!resolved || typeof resolved !== "object") return [];
   if (hiddenIds.has(String(resolved.id))) return [];
-  return (resolved.sections ?? []).map((section, sectionIndex) => ({ componentIndex, sectionIndex, section }));
+  return localize(resolved.sections ?? []).map((section, sectionIndex) => ({ componentIndex, sectionIndex, section }));
 });
 const navbarEntries = globalSectionEntries.filter(({ section }) => section.blockType === "navbar");
 const footerEntries = globalSectionEntries.filter(({ section }) => section.blockType !== "navbar");
@@ -54,7 +60,7 @@ const footerEntries = globalSectionEntries.filter(({ section }) => section.block
   </Fragment>
   <div data-inline-preview-root data-payload-server-url={payloadURL} data-payload-global-slug={payloadGlobalSlug} data-payload-collection="pages" data-payload-id={content.id} data-locale={locale}>
     <main id="main-content" tabindex="-1">
-      {content.sections.map((section, index) => {
+      {localize(content.sections).map((section, index) => {
         const prefix = `sections.${index}`;
         if (isSharedSection(section)) return <SectionRenderer section={section} pathPrefix={prefix} />;
         return (
@@ -78,4 +84,4 @@ const footerEntries = globalSectionEntries.filter(({ section }) => section.block
   </Fragment>
 </Layout>
 
-<InlinePreviewBootstrap collection="pages" id={content.id} initialData={content} initialGlobalData={site} locale={locale} globalSlug={payloadGlobalSlug} />
+<InlinePreviewBootstrap collection="pages" id={content.id} initialData={content} initialGlobalData={site} locale={locale} defaultLocale={defaultLocale} globalSlug={payloadGlobalSlug} />
