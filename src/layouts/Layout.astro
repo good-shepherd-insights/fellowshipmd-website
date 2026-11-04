@@ -1,7 +1,7 @@
 ---
 import "../styles/global.css";
 import { SEO } from "astro-seo";
-import { getAbsoluteLocaleUrlList, toCodes } from "astro:i18n";
+import { getAbsoluteLocaleUrl, toCodes } from "astro:i18n";
 import { i18n } from "astro:config/client";
 import { serializeJsonLd } from "../lib/seo/serializer";
 
@@ -13,6 +13,8 @@ interface Props {
   image?: string;
   imageAlt: string;
   jsonLd: unknown;
+  // This page's unprefixed path per locale; defaults to the same path in every locale.
+  paths?: { locale: string; path: string }[];
 }
 
 const {
@@ -23,24 +25,28 @@ const {
   image,
   imageAlt,
   jsonLd,
+  paths,
 } = Astro.props;
 const siteOrigin = Astro.site ?? Astro.url;
-const canonicalURL = new URL(Astro.url.pathname, siteOrigin);
 
 // Locale list comes from astro.config.mjs's i18n config, which is itself
 // discovered from Payload at build time — no locale is ever hardcoded here.
-// getAbsoluteLocaleUrlList()'s output is guaranteed to be in the same order
-// as toCodes(i18n.locales) (both derive from the same underlying array).
 if (!i18n) {
   throw new Error("astro:config/client has no i18n config — check astro.config.mjs's i18n block.");
 }
-const localeCodes = toCodes(i18n.locales);
-const localeUrls = getAbsoluteLocaleUrlList();
-const defaultLocaleIndex = i18n.defaultLocale ? localeCodes.indexOf(i18n.defaultLocale) : 0;
-const languageAlternates = [
-  ...localeCodes.map((code, index) => ({ href: localeUrls[index], hrefLang: code })),
-  { href: localeUrls[defaultLocaleIndex], hrefLang: "x-default" },
-];
+const { defaultLocale } = i18n;
+const unprefixed = locale === defaultLocale ? Astro.url.pathname : Astro.url.pathname.slice(locale.length + 1) || "/";
+const alternates = (paths ?? toCodes(i18n.locales).map((code) => ({ locale: code, path: unprefixed })))
+  .map(({ locale: code, path }) => {
+    // Same form as the canonical URL: no trailing slash except at the root.
+    const url = new URL(getAbsoluteLocaleUrl(code, path.replace(/^\//, "")));
+    if (url.pathname !== "/") url.pathname = url.pathname.replace(/\/$/, "");
+    return { hrefLang: code, href: url.toString() };
+  });
+const fallback = alternates.find((alternate) => alternate.hrefLang === defaultLocale);
+// The canonical URL is this locale's alternate, so the two can never disagree.
+const canonicalURL = new URL(alternates.find((alternate) => alternate.hrefLang === locale)?.href ?? new URL(Astro.url.pathname, siteOrigin));
+const languageAlternates = fallback ? [...alternates, { href: fallback.href, hrefLang: "x-default" }] : alternates;
 ---
 
 <html lang={locale}>
@@ -93,6 +99,7 @@ const languageAlternates = [
         : undefined}
     />
     <script type="application/ld+json" is:inline set:html={serializeJsonLd(jsonLd)} />
+    <slot name="head" />
   </head>
   <body>
     <slot name="navbar" />

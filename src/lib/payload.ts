@@ -25,6 +25,10 @@ function curatedSections(entry: CuratedComponent): PageSection[] {
 export interface SiteGlobals {
   brand: { logo?: Media; logoAlt?: string; favicon?: Media };
   components: CuratedComponent[];
+  // Shown under every post, in order.
+  postComponents?: CuratedComponent[];
+  // CMS copy for the post layout; {minutes} is filled in here.
+  postLabels: { readTime: string; publishedOn: string; location: string; share: string; copyLink: string; linkCopied: string; latest: string; readMore: string };
 }
 
 export type PageSection = {
@@ -41,6 +45,23 @@ export type Page = {
   // Global component ids (SiteGlobals.components[].component.id) to hide
   // on this page only — everything else there still renders.
   hiddenGlobalComponents?: (string | number)[];
+};
+
+// Mirrors Posts (CMS src/collections/Posts.ts). content_html is the body as
+// HTML, rendered by the CMS (lexicalHTMLField) with absolute media URLs and
+// unprefixed internal links.
+export type Post = {
+  id: string | number;
+  slug: string;
+  title: string;
+  excerpt: string;
+  location?: string | null;
+  publishedAt: string;
+  category: { title: string } | string | number;
+  heroImage: Media;
+  content_html: string;
+  metadata: { titleTemplate: string };
+  headHtml?: string | null;
 };
 
 function requiredEnv(name: string): string {
@@ -74,7 +95,7 @@ function absolutizeSiteChromeUrls(page: SiteGlobals): SiteGlobals {
   if (page.brand?.favicon?.url) {
     page.brand.favicon.url = new URL(page.brand.favicon.url, cmsOrigin).toString();
   }
-  for (const entry of page.components ?? []) {
+  for (const entry of [...(page.components ?? []), ...(page.postComponents ?? [])]) {
     for (const section of curatedSections(entry)) {
       absolutizeMediaUrls(section);
     }
@@ -160,6 +181,40 @@ async function fetchPages(locale: string, slug?: string): Promise<Page[]> {
     }
   }
   return translatedPages.map(absolutizePageMediaUrls);
+}
+
+// Posts grow without limit, so every page of results is read. Like Pages, a
+// post only exists in a locale once it has a title there (no fallback).
+async function fetchPosts(locale: string): Promise<Post[]> {
+  if (!PAGE_SLUG_PATTERN.test(locale)) return [];
+
+  const posts: Post[] = [];
+  for (let page = 1; ; page++) {
+    const params = new URLSearchParams({ depth: "1", locale, "fallback-locale": "none", limit: "100", page: String(page), sort: "-publishedAt" });
+    const res = await fetch(`${cmsOrigin}/api/posts?${params}`);
+    if (!res.ok) throw new Error(`Failed to fetch Posts (locale "${locale}"): ${res.status} ${res.statusText}`);
+    const data = await res.json() as { docs?: Post[]; hasNextPage?: boolean };
+    for (const post of data.docs ?? []) {
+      // Untranslated in this locale until it has both a title and a slug here.
+      if (!hasText(post.title) || !hasText(post.slug)) continue;
+      if (!hasText(post.content_html) || !hasText(post.heroImage?.url) || typeof post.category !== "object") {
+        throw new Error(`Published Post "${post.slug}" is incomplete for locale "${locale}".`);
+      }
+      absolutizeMediaUrls(post);
+      posts.push(post);
+    }
+    if (!data.hasNextPage) return posts;
+  }
+}
+
+// One fetch per locale per build: every post page reads all posts (Latest
+// News, its URLs in other languages). The dev server lives across CMS edits,
+// so it always fetches fresh.
+const postsByLocale = new Map<string, Promise<Post[]>>();
+export function getPosts(locale: string): Promise<Post[]> {
+  if (import.meta.env.DEV) return fetchPosts(locale);
+  if (!postsByLocale.has(locale)) postsByLocale.set(locale, fetchPosts(locale));
+  return postsByLocale.get(locale)!;
 }
 
 export async function getPages(locale: string): Promise<Page[]> {

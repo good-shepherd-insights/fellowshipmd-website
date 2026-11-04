@@ -1,0 +1,19 @@
+---
+import PostView from "../../../components/PostView.astro";
+import { getLocales } from "../../../lib/locales";
+import { getPosts, type Post } from "../../../lib/payload";
+
+export async function getStaticPaths() {
+  const paths = [];
+  for (const locale of await getLocales()) {
+    const posts = await getPosts(locale.code);
+    for (const post of posts) paths.push({ params: { locale: locale.code, slug: post.slug }, props: { post, posts } });
+  }
+  return paths;
+}
+
+const { locale } = Astro.params;
+const { post, posts } = Astro.props as { post: Post; posts: Post[] };
+---
+
+<PostView locale={locale} post={post} posts={posts} />

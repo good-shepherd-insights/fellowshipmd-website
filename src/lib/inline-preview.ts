@@ -1,6 +1,6 @@
 import { ready, isLivePreviewEvent, mergeData } from "@payloadcms/live-preview";
-import type { SiteGlobals, Page } from "./payload";
-import { localizeHref } from "./links";
+import type { SiteGlobals, Page, Post } from "./payload";
+import { localizeHref, localizeHtml } from "./links";
 
 // Frontend half of the click-to-edit bridge (see the CMS repo's src/admin/InlinePreviewBridge.tsx
 // for the admin-side half). Only ever runs when this page is embedded inside
@@ -12,6 +12,9 @@ import { localizeHref } from "./links";
 //    saves to Payload as a draft and mirrors into the admin sidebar form.
 //  - `data-live-sync="a.b.c"` elements: read-only, one-way (admin -> page).
 //    Used for the two image fields, which aren't click-to-edit here.
+//    `-html` variants set the element's HTML (a post's rendered body).
+//  - Paths starting `doc.` read the previewed document itself (a post's own
+//    fields); they are never saved from the page.
 
 type JSONValue = unknown;
 
@@ -49,11 +52,11 @@ function buildSavePayload(liveData: JSONValue, path: string, value: string) {
 
 interface InlinePreviewOptions {
   serverURL: string;
-  initialData: SiteGlobals | Page;
+  initialData: SiteGlobals | Page | Post;
   locale: string;
   defaultLocale: string;
   globalSlug: string;
-  collection?: "globals" | "pages";
+  collection?: "globals" | "pages" | "posts";
   id?: string | number;
   initialGlobalData?: SiteGlobals;
 }
@@ -69,7 +72,7 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
     resolvedServerURL = serverURL;
   }
 
-  let liveData: SiteGlobals | Page = initialData;
+  let liveData: SiteGlobals | Page | Post = initialData;
   let globalData = initialGlobalData;
   let unsavedPagePreview = false;
   const saveTimers = new Map<string, number>();
@@ -82,8 +85,9 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
   // the resolved document). The depth-resolved global data stores the
   // document's sections at components.N.component.sections.M, so the path is
   // rewritten to match the data for reads and saves.
-  const unwrapComponentPath = (path: string) => path.replace(/^components\.(\d+)\.component\.(\d+)\./, "components.$1.component.sections.$2.");
-  const getLiveValue = (path: string) => getPath(globalFor(path), unwrapComponentPath(path));
+  // Post components (postComponents.N.component.M) are curated the same way.
+  const unwrapComponentPath = (path: string) => path.replace(/^(components|postComponents)\.(\d+)\.component\.(\d+)\./, "$1.$2.component.sections.$3.");
+  const getLiveValue = (path: string) => (path.startsWith("doc.") ? getPath(liveData, path.slice(4)) : getPath(globalFor(path), unwrapComponentPath(path)));
 
   const patchDOM = () => {
     document.querySelectorAll<HTMLElement>("[data-inline-edit]").forEach((el) => {
@@ -91,6 +95,16 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
       const path = el.dataset.inlineEdit!;
       const value = getLiveValue(path);
       if (typeof value === "string" && el.textContent !== value) el.textContent = value;
+    });
+
+    document.querySelectorAll<HTMLElement>("[data-live-sync]").forEach((el) => {
+      const value = getLiveValue(el.dataset.liveSync!);
+      if (typeof value === "string" && el.textContent !== value) el.textContent = value;
+    });
+
+    document.querySelectorAll<HTMLElement>("[data-live-sync-html]").forEach((el) => {
+      const value = getLiveValue(el.dataset.liveSyncHtml!);
+      if (typeof value === "string") el.innerHTML = localizeHtml(value, locale, defaultLocale);
     });
 
     document.querySelectorAll<HTMLElement>("[data-live-sync-bg]").forEach((el) => {
@@ -141,7 +155,7 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
       data?: unknown;
     };
 
-    if (collection === "pages" && collectionSlug === "pages") {
+    if (collection !== "globals" && collectionSlug === collection) {
       liveData = await mergeData({ serverURL: resolvedServerURL, collectionSlug, depth: 1, incomingData: data, initialData: liveData, locale });
       patchDOM();
     }
@@ -154,10 +168,10 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
 
   window.addEventListener("message", handleLivePreviewData);
 
-  const handlePayloadPreview = (event: MessageEvent<{ type?: string; collectionSlug?: string; data?: SiteGlobals | Page; globalSlug?: string }>) => {
+  const handlePayloadPreview = (event: MessageEvent<{ type?: string; collectionSlug?: string; data?: SiteGlobals | Page | Post; globalSlug?: string }>) => {
     const parentWindow = window.parent !== window ? window.parent : window.opener;
     if (event.source !== parentWindow || event.data?.type !== "payload-live-preview" || !event.data.data) return;
-    if (collection === "pages" && event.data.collectionSlug === "pages") {
+    if (collection !== "globals" && event.data.collectionSlug === collection) {
       liveData = event.data.data;
       unsavedPagePreview = !("id" in event.data.data) || !event.data.data.id;
       patchDOM();
@@ -170,7 +184,10 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
   window.addEventListener("message", handlePayloadPreview);
 
   const saveField = async (path: string, value: string) => {
-    if (collection === "pages" && (unsavedPagePreview || !id)) return;
+    // Only paths that exist in the CMS are saved; doc.* (a post's own fields)
+    // and computed sections (latest posts) are display-only.
+    if (!/^(sections|components|postComponents|brand|accessibility)\./.test(path)) return;
+    if (collection !== "globals" && (unsavedPagePreview || !id)) return;
     const parentWindow = window.parent !== window ? window.parent : window.opener;
     // Sections of the page mirror into the admin sidebar form; global-owned
     // fields (brand, accessibility, components) don't.
