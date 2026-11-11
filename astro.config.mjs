@@ -3,6 +3,7 @@ import { defineConfig } from 'astro/config';
 
 import sitemap from '@astrojs/sitemap';
 import react from '@astrojs/react';
+import vercel from '@astrojs/vercel';
 
 /** @param {string} name */
 function requiredEnv(name) {
@@ -46,6 +47,7 @@ const { locales, defaultLocale } = await discoverLocales(cmsOrigin);
 // https://astro.build/config
 export default defineConfig({
   site: siteOrigin,
+  adapter: vercel(),
   i18n: {
     locales,
     defaultLocale,

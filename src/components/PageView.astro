@@ -1,7 +1,7 @@
 ---
 import Layout from "../layouts/Layout.astro";
 import InlinePreviewBootstrap from "./InlinePreviewBootstrap.astro";
-import { getSiteGlobals, cmsOrigin as payloadURL, globalSlug as payloadGlobalSlug, type Page, type PageSection, type Post } from "../lib/payload";
+import { getSiteGlobals, cmsOrigin as payloadURL, globalSlug as payloadGlobalSlug, type Page, type PageSection, type Post, type SiteGlobals } from "../lib/payload";
 import { isSharedSection } from "@good-shepherd-insights/website-components/core";
 import { SectionRenderer } from "@good-shepherd-insights/website-components/react";
 import { i18n } from "astro:config/client";
@@ -18,10 +18,12 @@ interface Props {
   main?: { section: PageSection; prefix: string }[];
   headHtml?: string;
   paths?: { locale: string; path: string }[];
+  // Preview passes the draft site global; the public build reads the published one.
+  site?: SiteGlobals;
 }
 
 const { locale, page: content, collection = "pages" } = Astro.props;
-const site = await getSiteGlobals(locale);
+const site = Astro.props.site ?? await getSiteGlobals(locale);
 if (!i18n) throw new Error("astro:config/client has no i18n config — check astro.config.mjs's i18n block.");
 const { defaultLocale } = i18n;
 // Only the rendered copy: the preview saves from the raw data, so localized links must never reach the CMS.
@@ -92,4 +94,4 @@ const footerEntries = globalSectionEntries.filter(({ section }) => section.block
   </Fragment>
 </Layout>
 
-<InlinePreviewBootstrap collection={collection} id={content.id} initialData={content} initialGlobalData={site} locale={locale} defaultLocale={defaultLocale} globalSlug={payloadGlobalSlug} />
+<InlinePreviewBootstrap collection={collection} initialData={content} initialGlobalData={site} locale={locale} defaultLocale={defaultLocale} globalSlug={payloadGlobalSlug} />

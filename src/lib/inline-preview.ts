@@ -1,4 +1,4 @@
-import { ready, isLivePreviewEvent, mergeData } from "@payloadcms/live-preview";
+import { ready, isLivePreviewEvent, mergeData, type CollectionPopulationRequestHandler } from "@payloadcms/live-preview";
 import type { SiteGlobals, Page, Post } from "./payload";
 import { localizeHref, localizeHtml } from "./links";
 
@@ -8,13 +8,16 @@ import { localizeHref, localizeHtml } from "./links";
 // this code path.
 //
 // Two independent things happen here, both driven by data attributes:
-//  - `data-inline-edit="a.b.c"` elements: editable text, two-way. Typing
-//    saves to Payload as a draft and mirrors into the admin sidebar form.
+//  - `data-inline-edit="a.b.c"` elements: editable text, two-way. Typing goes
+//    into the admin's form for the open document (as if typed in its
+//    sidebar); the admin saves it (Save draft / Publish / autosave).
+//  - `data-inline-image="a.b.c"` elements (an <img> or an element with a
+//    background photo): clicking opens the CMS media picker for that image
+//    field; the new image shows here once picked.
 //  - `data-live-sync="a.b.c"` elements: read-only, one-way (admin -> page).
-//    Used for the two image fields, which aren't click-to-edit here.
 //    `-html` variants set the element's HTML (a post's rendered body).
 //  - Paths starting `doc.` read the previewed document itself (a post's own
-//    fields); they are never saved from the page.
+//    fields).
 
 type JSONValue = unknown;
 
@@ -28,28 +31,6 @@ function getPath(obj: JSONValue, path: string): JSONValue {
     );
 }
 
-function setPath(obj: JSONValue, path: string[], value: JSONValue): void {
-  const [key, ...rest] = path;
-  const record = obj as Record<string, JSONValue>;
-  if (rest.length === 0) {
-    record[key] = value;
-    return;
-  }
-  setPath(record[key], rest, value);
-}
-
-/** Builds a minimal partial-update payload by cloning the current top-level
- * group from tracked live data and mutating just the one leaf that changed —
- * required for array fields, since Payload replaces the whole array on
- * update rather than merging by index. */
-function buildSavePayload(liveData: JSONValue, path: string, value: string) {
-  const segments = path.split(".");
-  const [topKey, ...rest] = segments;
-  const clone = structuredClone(getPath(liveData, topKey));
-  setPath({ [topKey]: clone }, [topKey, ...rest], value);
-  return { [topKey]: clone };
-}
-
 interface InlinePreviewOptions {
   serverURL: string;
   initialData: SiteGlobals | Page | Post;
@@ -57,11 +38,10 @@ interface InlinePreviewOptions {
   defaultLocale: string;
   globalSlug: string;
   collection?: "globals" | "pages" | "posts";
-  id?: string | number;
   initialGlobalData?: SiteGlobals;
 }
 
-export function initInlinePreview({ serverURL, initialData, locale, defaultLocale, globalSlug, collection = "globals", id, initialGlobalData }: InlinePreviewOptions) {
+export function initInlinePreview({ serverURL, initialData, locale, defaultLocale, globalSlug, collection = "globals", initialGlobalData }: InlinePreviewOptions) {
   const embedded = window.parent !== window || Boolean(window.opener);
   if (!embedded) return;
 
@@ -72,14 +52,55 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
     resolvedServerURL = serverURL;
   }
 
+  // Fixed UI chrome, not CMS content: tells the editor when the preview stops working.
+  const showPreviewError = (message: string) => {
+    let bar = document.querySelector<HTMLElement>("[data-preview-error]");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.dataset.previewError = "";
+      bar.setAttribute("role", "alert");
+      Object.assign(bar.style, { position: "fixed", inset: "0 0 auto 0", zIndex: "2147483647", padding: "12px 16px", background: "#b00020", color: "#fff", font: "600 14px/1.4 system-ui" });
+      document.body.prepend(bar);
+    }
+    bar.textContent = message;
+  };
+  const EXPIRED = "Your CMS session has expired. The preview is no longer updating. Reload it in the CMS.";
+
+  // The editor's token, handed over by the CMS admin (InlinePreviewBridge).
+  // This page is on another domain, so the CMS session cookie is never sent;
+  // every CMS call authenticates with this header instead. Only accepted from
+  // the parent window at the CMS origin, and kept in memory only.
+  let token: string | undefined;
+  let gotFirstToken!: () => void;
+  const firstToken = new Promise<void>((resolve) => (gotFirstToken = resolve));
+  const authHeaders = async () => {
+    await firstToken;
+    return { Authorization: `JWT ${token}` };
+  };
+  const handleAuth = (event: MessageEvent<{ type?: string; token?: string }>) => {
+    const parentWindow = window.parent !== window ? window.parent : window.opener;
+    if (event.source !== parentWindow || event.origin !== resolvedServerURL) return;
+    if (event.data?.type !== "payload-preview-auth" || typeof event.data.token !== "string") return;
+    token = event.data.token;
+    gotFirstToken();
+  };
+  window.addEventListener("message", handleAuth);
+  // mergeData's default request handler relies on the cookie; send the header instead.
+  const requestHandler: CollectionPopulationRequestHandler = async ({ apiPath, data, endpoint, serverURL: base }) => {
+    const res = await fetch(`${base}${apiPath}/${endpoint}`, {
+      method: "POST",
+      headers: { ...(await authHeaders()), "Content-Type": "application/json", "X-Payload-HTTP-Method-Override": "GET" },
+      body: JSON.stringify(data),
+    });
+    if (res.status === 401 || res.status === 403) showPreviewError(EXPIRED);
+    return res;
+  };
+
   let liveData: SiteGlobals | Page | Post = initialData;
   let globalData = initialGlobalData;
-  let unsavedPagePreview = false;
-  const saveTimers = new Map<string, number>();
-  const isGlobalPath = (path: string) => /^(brand|accessibility)\./.test(path);
-  // Sections belong to the page; everything else (brand, accessibility,
-  // components) resolves against the site global's data.
-  const globalFor = (path: string) => (isGlobalPath(path) || !path.startsWith("sections.") ? globalData ?? liveData : liveData);
+  const editTimers = new Map<string, number>();
+  // Sections belong to the page; components resolve against the site global's data.
+  const globalFor = (path: string) => (path.startsWith("sections.") ? liveData : globalData ?? liveData);
   // Component-owned edit paths are authored as
   // components.N.component.M.<field> (N = curation row, M = section index in
   // the resolved document). The depth-resolved global data stores the
@@ -105,6 +126,17 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
     document.querySelectorAll<HTMLElement>("[data-live-sync-html]").forEach((el) => {
       const value = getLiveValue(el.dataset.liveSyncHtml!);
       if (typeof value === "string") el.innerHTML = localizeHtml(value, locale, defaultLocale);
+    });
+
+    document.querySelectorAll<HTMLElement>("[data-inline-image]").forEach((el) => {
+      const value = getLiveValue(`${el.dataset.inlineImage}.url`);
+      if (typeof value !== "string") return;
+      const url = new URL(value, resolvedServerURL).toString();
+      if (el instanceof HTMLImageElement) {
+        if (el.src !== url) el.src = url;
+      } else {
+        el.style.backgroundImage = `url(${url})`;
+      }
     });
 
     document.querySelectorAll<HTMLElement>("[data-live-sync-bg]").forEach((el) => {
@@ -143,7 +175,7 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
   // subscribe() call on the page, and each subscribe() call resets it. Two
   // simultaneous subscriptions here (page + global) clobbered each other's
   // cache, so a page-edit broadcast could get merged against stale global
-  // data with no `.id`, producing saves to `/api/pages/undefined` (500).
+  // data with no `.id`.
   // Fixed by driving the merge manually with the package's stateless pieces
   // (isLivePreviewEvent, mergeData) against our own two local caches
   // (liveData, globalData) instead of the package's shared one.
@@ -156,12 +188,12 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
     };
 
     if (collection !== "globals" && collectionSlug === collection) {
-      liveData = await mergeData({ serverURL: resolvedServerURL, collectionSlug, depth: 1, incomingData: data, initialData: liveData, locale });
+      liveData = await mergeData({ serverURL: resolvedServerURL, collectionSlug, depth: 1, incomingData: data, initialData: liveData, locale, requestHandler });
       patchDOM();
     }
 
     if (globalData && incomingGlobalSlug === globalSlug) {
-      globalData = await mergeData({ serverURL: resolvedServerURL, globalSlug: incomingGlobalSlug, depth: 1, incomingData: data, initialData: globalData, locale });
+      globalData = await mergeData({ serverURL: resolvedServerURL, globalSlug: incomingGlobalSlug, depth: 1, incomingData: data, initialData: globalData, locale, requestHandler });
       patchDOM();
     }
   };
@@ -173,7 +205,6 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
     if (event.source !== parentWindow || event.data?.type !== "payload-live-preview" || !event.data.data) return;
     if (collection !== "globals" && event.data.collectionSlug === collection) {
       liveData = event.data.data;
-      unsavedPagePreview = !("id" in event.data.data) || !event.data.data.id;
       patchDOM();
     }
     if (collection === "globals" && event.data.globalSlug === globalSlug) {
@@ -183,49 +214,42 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
   };
   window.addEventListener("message", handlePayloadPreview);
 
-  const saveField = async (path: string, value: string) => {
-    // Only paths that exist in the CMS are saved; doc.* (a post's own fields)
-    // and computed sections (latest posts) are display-only.
-    if (!/^(sections|components|postComponents|brand|accessibility)\./.test(path)) return;
-    if (collection !== "globals" && (unsavedPagePreview || !id)) return;
+  // Only fields of the document open in the admin are editable, and an edit
+  // goes into that document's admin form (exactly like its sidebar): a page's
+  // sections, or a post's own fields (doc.*, which are the post's top-level
+  // fields in the form). Global-component text and computed sections belong
+  // to other documents or none, and are not editable here.
+  const formPath = (path: string) => {
+    if (collection === "pages" && path.startsWith("sections.")) return path;
+    if (collection === "posts" && path.startsWith("doc.")) return path.slice(4);
+    return null;
+  };
+  const sendToForm = (message: { type: string; path: string; value?: string }) => {
     const parentWindow = window.parent !== window ? window.parent : window.opener;
-    // Sections of the page mirror into the admin sidebar form; global-owned
-    // fields (brand, accessibility, components) don't.
-    if (!isGlobalPath(path) && path.startsWith("sections.")) parentWindow?.postMessage({ type: "payload-inline-edit", path, value }, resolvedServerURL);
-
-    // Components are curated on the site global, so component-owned paths
-    // save to the global, not the page. Save payload paths must match the
-    // CMS document shape (components.N.component.M.<field> →
-    // components.N.component.sections.M.<field>).
-    const savePath = unwrapComponentPath(path);
-    const endpoint = savePath.startsWith("sections.")
-      ? collection === "pages" && id
-        ? `/api/pages/${id}`
-        : `/api/globals/${globalSlug}`
-      : `/api/globals/${globalSlug}`;
-    const source = savePath.startsWith("sections.") && !isGlobalPath(savePath) ? liveData : globalData ?? liveData;
-    const response = await fetch(
-      `${resolvedServerURL}${endpoint}?draft=true&autosave=true&locale=${locale}`,
-      {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildSavePayload(source, savePath, value)),
-      },
-    );
-
-    const el = document.querySelector<HTMLElement>(`[data-inline-edit="${path}"]`);
-    if (!response.ok) {
-      if (el) el.dataset.inlineEditError = "true";
-      console.error(`Inline edit save failed with ${response.status} for "${path}".`);
-      return;
-    }
-    if (el) delete el.dataset.inlineEditError;
+    parentWindow?.postMessage(message, resolvedServerURL);
   };
 
   document.querySelectorAll<HTMLElement>("[data-inline-edit]").forEach((el) => {
+    if (!formPath(el.dataset.inlineEdit!)) return;
     el.contentEditable = "true";
     el.spellcheck = true;
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-inline-image]").forEach((el) => {
+    if (!formPath(el.dataset.inlineImage!)) return;
+    el.style.cursor = "pointer";
+    el.title = "Click to change image";
+  });
+
+  // A click on an editable image (not on text or a link inside it) opens the
+  // CMS media picker for that image field.
+  document.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("[data-inline-edit], a, button")) return;
+    const path = formPath(target.closest<HTMLElement>("[data-inline-image]")?.dataset.inlineImage ?? "");
+    if (!path) return;
+    event.preventDefault();
+    sendToForm({ type: "payload-inline-image", path });
   });
 
   // Editable spans can sit inside <a> — without this, clicking to place a
@@ -237,22 +261,24 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
 
   document.addEventListener("input", (event) => {
     const target = (event.target as HTMLElement).closest<HTMLElement>("[data-inline-edit]");
-    if (!target) return;
-    const path = target.dataset.inlineEdit!;
+    if (!target?.isContentEditable) return;
+    const path = formPath(target.dataset.inlineEdit!);
+    if (!path) return;
 
-    const existing = saveTimers.get(path);
+    const existing = editTimers.get(path);
     if (existing) window.clearTimeout(existing);
 
     const timer = window.setTimeout(() => {
-      saveTimers.delete(path);
-      void saveField(path, target.textContent ?? "");
+      editTimers.delete(path);
+      sendToForm({ type: "payload-inline-edit", path, value: target.textContent ?? "" });
     }, 500);
-    saveTimers.set(path, timer);
+    editTimers.set(path, timer);
   });
 
   ready({ serverURL: resolvedServerURL });
 
   return () => {
+    window.removeEventListener("message", handleAuth);
     window.removeEventListener("message", handleLivePreviewData);
     window.removeEventListener("message", handlePayloadPreview);
   };
