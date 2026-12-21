@@ -55,3 +55,8 @@ video {
   outline: 3px solid #fbbf24;
   outline-offset: 3px;
 }
+
+/* An element with the hidden attribute stays hidden even when a class sets its display. */
+[hidden] {
+  display: none !important;
+}
