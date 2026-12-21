@@ -309,22 +309,22 @@ export function sermonThumbnail(sermon: Sermon): { url: string; alt: string; wid
   return null;
 }
 
-/** Fills each Latest sermons section with published sermons (the CMS stores only its settings). */
+/** Fills each Latest sermons section, and each quote set to show the latest sermon, with published sermons (the CMS stores only their settings). */
 export function withSermons<T extends { sections: PageSection[] }>(page: T, sermons: Sermon[], locale: string): T {
-  if (!page.sections.some((section) => section.blockType === "sermonList")) return page;
+  const fills = (section: PageSection) => section.blockType === "sermonList" || (section.blockType === "quote" && Boolean(section.latestSermon));
+  if (!page.sections.some(fills)) return page;
+  const card = (sermon: Sermon) => {
+    const thumb = sermonThumbnail(sermon);
+    return thumb ? [{ title: sermon.title, path: sermon.path, preachedOn: sermon.preachedOn, speaker: sermon.speaker ?? null, thumbnailUrl: thumb.url, thumbnailAlt: thumb.alt }] : [];
+  };
   return {
     ...page,
     sections: page.sections.map((section) =>
-      section.blockType !== "sermonList"
+      !fills(section)
         ? section
-        : {
-            ...section,
-            locale,
-            items: sermons.slice(0, Number(section.limit) || sermons.length).flatMap((sermon) => {
-              const thumb = sermonThumbnail(sermon);
-              return thumb ? [{ title: sermon.title, path: sermon.path, preachedOn: sermon.preachedOn, speaker: sermon.speaker ?? null, thumbnailUrl: thumb.url, thumbnailAlt: thumb.alt }] : [];
-            }),
-          },
+        : section.blockType === "sermonList"
+          ? { ...section, locale, items: sermons.slice(0, Number(section.limit) || sermons.length).flatMap(card) }
+          : { ...section, locale, sermon: sermons.flatMap(card)[0] ?? null },
     ),
   };
 }
