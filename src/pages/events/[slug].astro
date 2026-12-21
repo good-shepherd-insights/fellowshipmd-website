@@ -1,0 +1,17 @@
+---
+// An event's page: rendered on request so its next date is always current.
+export const prerender = false;
+import PageView from "../../components/PageView.astro";
+import { i18n } from "astro:config/client";
+import { eventsTimeZone, getEvent, getSiteGlobals } from "../../lib/payload";
+import { eventArticle } from "../../lib/events";
+
+if (!i18n) throw new Error("astro:config/client has no i18n config — check astro.config.mjs's i18n block.");
+const event = await getEvent(Astro.params.slug ?? "", i18n.defaultLocale);
+if (!event) return new Response(null, { status: 404 });
+const site = await getSiteGlobals(i18n.defaultLocale);
+const article = await eventArticle(event, site, i18n.defaultLocale, eventsTimeZone());
+Astro.response.headers.set("Cache-Control", "public, max-age=0, s-maxage=300, stale-while-revalidate=3600");
+---
+
+<PageView locale={i18n.defaultLocale} slug={event.slug} page={event} collection="events" site={site} description={event.meta?.description || event.summary || undefined} main={[{ section: article, prefix: "doc" }]} />

@@ -1,6 +1,7 @@
 import { ready, isLivePreviewEvent, mergeData, type CollectionPopulationRequestHandler } from "@payloadcms/live-preview";
-import type { SiteGlobals, Page, Post } from "./payload";
+import type { SiteGlobals, Page, Post, Sermon, EventDoc } from "./payload";
 import { localizeHref, localizeHtml } from "./links";
+import { htmlToLexical, isRoundTrippable, lexicalRoot, lexicalToHtml } from "./rich-text-edit";
 
 // Frontend half of the click-to-edit bridge (see the CMS repo's src/admin/InlinePreviewBridge.tsx
 // for the admin-side half). Only ever runs when this page is embedded inside
@@ -33,11 +34,11 @@ function getPath(obj: JSONValue, path: string): JSONValue {
 
 interface InlinePreviewOptions {
   serverURL: string;
-  initialData: SiteGlobals | Page | Post;
+  initialData: SiteGlobals | Page | Post | Sermon | EventDoc;
   locale: string;
   defaultLocale: string;
   globalSlug: string;
-  collection?: "globals" | "pages" | "posts";
+  collection?: "globals" | "pages" | "posts" | "sermons" | "events";
   initialGlobalData?: SiteGlobals;
 }
 
@@ -96,7 +97,7 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
     return res;
   };
 
-  let liveData: SiteGlobals | Page | Post = initialData;
+  let liveData: SiteGlobals | Page | Post | Sermon | EventDoc = initialData;
   let globalData = initialGlobalData;
   const editTimers = new Map<string, number>();
   // Sections belong to the page; components resolve against the site global's data.
@@ -126,6 +127,15 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
     document.querySelectorAll<HTMLElement>("[data-live-sync-html]").forEach((el) => {
       const value = getLiveValue(el.dataset.liveSyncHtml!);
       if (typeof value === "string") el.innerHTML = localizeHtml(value, locale, defaultLocale);
+    });
+
+    // Rich text edited in the CMS form arrives as Lexical (its HTML is computed on save): draw it again here.
+    document.querySelectorAll<HTMLElement>("[data-rich-text]").forEach((el) => {
+      if (el === document.activeElement) return;
+      const root = lexicalRoot(getLiveValue(el.dataset.richText!));
+      if (!root || !isRoundTrippable(root)) return;
+      const html = localizeHtml(lexicalToHtml(root), locale, defaultLocale);
+      if (el.innerHTML !== html) el.innerHTML = html;
     });
 
     document.querySelectorAll<HTMLElement>("[data-inline-image]").forEach((el) => {
@@ -188,12 +198,12 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
     };
 
     if (collection !== "globals" && collectionSlug === collection) {
-      liveData = await mergeData({ serverURL: resolvedServerURL, collectionSlug, depth: 1, incomingData: data, initialData: liveData, locale, requestHandler });
+      liveData = await mergeData({ serverURL: resolvedServerURL, collectionSlug, depth: 2, incomingData: data as Partial<typeof liveData>, initialData: liveData, locale, requestHandler });
       patchDOM();
     }
 
     if (globalData && incomingGlobalSlug === globalSlug) {
-      globalData = await mergeData({ serverURL: resolvedServerURL, globalSlug: incomingGlobalSlug, depth: 1, incomingData: data, initialData: globalData, locale, requestHandler });
+      globalData = await mergeData({ serverURL: resolvedServerURL, globalSlug: incomingGlobalSlug, depth: 1, incomingData: data as Partial<SiteGlobals>, initialData: globalData, locale, requestHandler });
       patchDOM();
     }
   };
@@ -221,16 +231,23 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
   // to other documents or none, and are not editable here.
   const formPath = (path: string) => {
     if (collection === "pages" && path.startsWith("sections.")) return path;
-    if (collection === "posts" && path.startsWith("doc.")) return path.slice(4);
+    if ((collection === "posts" || collection === "sermons" || collection === "events") && path.startsWith("doc.")) return path.slice(4);
     return null;
   };
-  const sendToForm = (message: { type: string; path: string; value?: string }) => {
+  const sendToForm = (message: { type: string; path: string; value?: unknown }) => {
     const parentWindow = window.parent !== window ? window.parent : window.opener;
     parentWindow?.postMessage(message, resolvedServerURL);
   };
 
   document.querySelectorAll<HTMLElement>("[data-inline-edit]").forEach((el) => {
     if (!formPath(el.dataset.inlineEdit!)) return;
+    el.contentEditable = "true";
+    el.spellcheck = true;
+  });
+
+  // Rich text is editable only when its HTML reads back into the same Lexical value.
+  document.querySelectorAll<HTMLElement>("[data-rich-text]").forEach((el) => {
+    if (!formPath(el.dataset.richText!) || !isRoundTrippable(lexicalRoot(getLiveValue(el.dataset.richText!)))) return;
     el.contentEditable = "true";
     el.spellcheck = true;
   });
@@ -255,14 +272,15 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
   // Editable spans can sit inside <a> — without this, clicking to place a
   // cursor navigates away instead.
   document.addEventListener("click", (event) => {
-    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-inline-edit]");
+    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-inline-edit], [data-rich-text]");
     if (target?.isContentEditable) event.preventDefault();
   });
 
   document.addEventListener("input", (event) => {
-    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-inline-edit]");
+    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-inline-edit], [data-rich-text]");
     if (!target?.isContentEditable) return;
-    const path = formPath(target.dataset.inlineEdit!);
+    const rich = target.dataset.richText;
+    const path = formPath(rich ?? target.dataset.inlineEdit!);
     if (!path) return;
 
     const existing = editTimers.get(path);
@@ -270,7 +288,7 @@ export function initInlinePreview({ serverURL, initialData, locale, defaultLocal
 
     const timer = window.setTimeout(() => {
       editTimers.delete(path);
-      sendToForm({ type: "payload-inline-edit", path, value: target.textContent ?? "" });
+      sendToForm({ type: "payload-inline-edit", path, value: rich ? htmlToLexical(target) : target.textContent ?? "" });
     }, 500);
     editTimers.set(path, timer);
   });

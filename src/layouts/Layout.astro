@@ -1,109 +1,125 @@
 ---
 import "../styles/global.css";
-import { SEO } from "astro-seo";
+import "../styles/theme.css";
 import { getAbsoluteLocaleUrl, toCodes } from "astro:i18n";
 import { i18n } from "astro:config/client";
 import { serializeJsonLd } from "../lib/seo/serializer";
+import { cmsOrigin, type Media, type SiteGlobals } from "../lib/payload";
 
 interface Props {
   title: string;
   description: string;
   locale: string;
-  favicon?: string;
-  image?: string;
-  imageAlt: string;
+  site: SiteGlobals;
+  image?: Media | null;
+  ogType?: string;
+  noindex?: boolean;
+  fluid?: boolean;
   jsonLd: unknown;
   // This page's unprefixed path per locale; defaults to the same path in every locale.
   paths?: { locale: string; path: string }[];
 }
 
-const {
-  title,
-  description,
-  locale,
-  favicon = "/favicon.svg",
-  image,
-  imageAlt,
-  jsonLd,
-  paths,
-} = Astro.props;
+const { title, description, locale, site, image, ogType = "website", jsonLd, paths } = Astro.props;
 const siteOrigin = Astro.site ?? Astro.url;
 
-// Locale list comes from astro.config.mjs's i18n config, which is itself
-// discovered from Payload at build time — no locale is ever hardcoded here.
-if (!i18n) {
-  throw new Error("astro:config/client has no i18n config — check astro.config.mjs's i18n block.");
-}
+if (!i18n) throw new Error("astro:config/client has no i18n config — check astro.config.mjs's i18n block.");
 const { defaultLocale } = i18n;
 const unprefixed = locale === defaultLocale ? Astro.url.pathname : Astro.url.pathname.slice(locale.length + 1) || "/";
-const alternates = (paths ?? toCodes(i18n.locales).map((code) => ({ locale: code, path: unprefixed })))
-  .map(({ locale: code, path }) => {
-    // Same form as the canonical URL: no trailing slash except at the root.
-    const url = new URL(getAbsoluteLocaleUrl(code, path.replace(/^\//, "")));
-    if (url.pathname !== "/") url.pathname = url.pathname.replace(/\/$/, "");
-    return { hrefLang: code, href: url.toString() };
-  });
+const alternates = (paths ?? toCodes(i18n.locales).map((code) => ({ locale: code, path: unprefixed }))).map(({ locale: code, path }) => {
+  // Same form as the canonical URL: no trailing slash except at the root.
+  const url = new URL(getAbsoluteLocaleUrl(code, path.replace(/^\//, "")));
+  if (url.pathname !== "/") url.pathname = url.pathname.replace(/\/$/, "");
+  return { hrefLang: code, href: url.toString() };
+});
 const fallback = alternates.find((alternate) => alternate.hrefLang === defaultLocale);
-// The canonical URL is this locale's alternate, so the two can never disagree.
-const canonicalURL = new URL(alternates.find((alternate) => alternate.hrefLang === locale)?.href ?? new URL(Astro.url.pathname, siteOrigin));
-const languageAlternates = fallback ? [...alternates, { href: fallback.href, hrefLang: "x-default" }] : alternates;
+const canonical = alternates.find((alternate) => alternate.hrefLang === locale)?.href ?? new URL(Astro.url.pathname, siteOrigin).toString();
+// The whole site (Site Globals → Search) or this page can be kept out of search.
+const noindex = Boolean(site.search?.noindex || Astro.props.noindex);
+const share = image?.url ? image : site.search?.defaultImage ?? null;
+const siteName = site.search?.siteName ?? site.organization?.name ?? "";
+const favicon = site.brand.favicon?.url;
+// Wide designs drawn at designWidth are shown scaled down between scaleFrom and designWidth (Site Globals → Layout).
+const scale = !Astro.props.fluid && site.layout?.designWidth && site.layout?.scaleFrom ? { from: site.layout.scaleFrom, width: site.layout.designWidth } : null;
 ---
 
 <html lang={locale}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="generator" content={Astro.generator} />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    <meta name="robots" content={noindex ? "noindex, nofollow" : "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"} />
+    {alternates.length > 1 && [...alternates, ...(fallback ? [{ hrefLang: "x-default", href: fallback.href }] : [])].map((alternate) => <link rel="alternate" hreflang={alternate.hrefLang} href={alternate.href} />)}
+    <meta property="og:type" content={ogType} />
+    {siteName && <meta property="og:site_name" content={siteName} />}
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:locale" content={locale} />
+    {share && <meta property="og:image" content={share.url} />}
+    {share?.width && <meta property="og:image:width" content={String(share.width)} />}
+    {share?.height && <meta property="og:image:height" content={String(share.height)} />}
+    {share?.alt && <meta property="og:image:alt" content={share.alt} />}
+    <meta name="twitter:card" content={share ? "summary_large_image" : "summary"} />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    {share && <meta name="twitter:image" content={share.url} />}
+    {share?.alt && <meta name="twitter:image:alt" content={share.alt} />}
+    <meta name="theme-color" content="#f5f5f5" />
     <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#ffffff" />
-    <link rel="icon" href={favicon} />
-    <link rel="apple-touch-icon" href={favicon} />
+    {favicon && <link rel="icon" href={favicon} />}
+    {favicon && <link rel="apple-touch-icon" href={favicon} />}
+    <link rel="sitemap" href="/sitemap-index.xml" />
+    {/* Images are served by the CMS: open that connection early. */}
+    <link rel="preconnect" href={cmsOrigin} />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" />
-    {/* Ebony — the navbar's Call/Book Now/Our Services font — via the
-        Adobe Typekit kit id from the Figma file's own dev-mode export. */}
-    <link rel="stylesheet" href="https://use.typekit.net/nwu5mhu.css" />
-    <SEO
-      title={title}
-      description={description}
-      canonical={canonicalURL.toString()}
-      languageAlternates={languageAlternates}
-      openGraph={image
-        ? {
-            basic: {
-              title,
-              type: "website",
-              image,
-              url: canonicalURL.toString(),
-            },
-            optional: {
-              description,
-              // og:locale's canonical shape is language_TERRITORY, but Payload's
-              // locale config has no territory data — fabricating one (e.g.
-              // "ko_KR") isn't available for an arbitrary future locale, so this
-              // uses the bare language code rather than guessing a territory.
-              locale,
-            },
-            image: { alt: imageAlt },
-          }
-        : undefined}
-      twitter={image
-        ? {
-            card: "summary_large_image",
-            title,
-            description,
-            image,
-            imageAlt,
-          }
-        : undefined}
-    />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bitter:ital,wght@0,400;0,700;1,700&family=Shrikhand&display=swap" />
     <script type="application/ld+json" is:inline set:html={serializeJsonLd(jsonLd)} />
     <slot name="head" />
   </head>
-  <body>
+  <body data-scale-from={scale?.from} data-design-width={scale?.width}>
     <slot name="navbar" />
     <slot />
     <slot name="footer" />
+    {scale && (
+      <script is:inline>
+        (() => {
+          const b = document.body, from = Number(b.dataset.scaleFrom), width = Number(b.dataset.designWidth);
+          const fit = () => { const w = document.documentElement.clientWidth; b.style.zoom = w >= from && w < width ? String(w / width) : ""; };
+          fit();
+          addEventListener("resize", fit);
+        })();
+      </script>
+    )}
+    <script>
+      // Forms from the CMS's form builder: sent to the CMS, then the thank-you message (or its page).
+      const cms = document.querySelector<HTMLElement>("[data-payload-server-url]")?.dataset.payloadServerUrl;
+      document.querySelectorAll<HTMLFormElement>("form[data-form-id]").forEach((form) => {
+        form.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const button = form.querySelector<HTMLButtonElement>("[type=submit]");
+          const failed = form.querySelector<HTMLElement>("[data-form-failed]");
+          const done = form.querySelector<HTMLElement>("[data-form-confirmation]");
+          if (button) button.disabled = true;
+          if (failed) failed.hidden = true;
+          const data = new FormData(form);
+          const submissionData = [...data.keys()].map((field) => ({ field, value: data.getAll(field).map(String).join(", ") }));
+          try {
+            const res = await fetch(`${cms}/api/form-submissions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ form: form.dataset.formId, submissionData }) });
+            if (!res.ok) throw new Error(String(res.status));
+            if (form.dataset.formRedirect) return location.assign(form.dataset.formRedirect);
+            form.querySelector(".wct-form-fields")?.setAttribute("hidden", "");
+            button?.setAttribute("hidden", "");
+            if (done) done.hidden = false;
+          } catch {
+            if (failed) failed.hidden = false;
+            if (button) button.disabled = false;
+          }
+        });
+      });
+    </script>
   </body>
 </html>

@@ -1,9 +1,9 @@
 ---
-import type { SiteGlobals, Page, Post } from "../lib/payload";
+import type { SiteGlobals, Page, Post, Sermon, EventDoc } from "../lib/payload";
 
 interface Props {
-  collection?: "globals" | "pages" | "posts";
-  initialData: SiteGlobals | Page | Post;
+  collection?: "globals" | "pages" | "posts" | "sermons" | "events";
+  initialData: SiteGlobals | Page | Post | Sermon | EventDoc;
   initialGlobalData?: SiteGlobals;
   locale: string;
   defaultLocale: string;

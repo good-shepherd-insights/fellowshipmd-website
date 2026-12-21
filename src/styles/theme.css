@@ -1,0 +1,45 @@
+/* Fellowship Church MD theme: the tokens every shared section reads, and
+   the base the sections were drawn on (live site: Tailwind preflight, Bitter
+   body, Shrikhand headings). */
+:root {
+  --wct-font-heading: "Shrikhand", Georgia, serif;
+  --wct-font-body: "Bitter", Georgia, serif;
+  --wct-color-ground: hsl(0 0% 96.08%);
+  --wct-color-text: rgb(18 18 18);
+  --wct-color-muted: rgb(234 230 225);
+  --wct-color-dark: rgb(18 18 18);
+  --wct-color-accent: rgb(174 30 50);
+  --wct-color-highlight: hsl(83 48% 47%);
+  --wct-radius-button: 10px;
+  --wct-radius-card: 24px;
+}
+html {
+  scroll-behavior: auto;
+}
+body {
+  min-height: 100vh;
+  background: var(--wct-color-ground);
+  color: var(--wct-color-text);
+  font-family: var(--wct-font-body);
+  line-height: 1.5;
+}
+h1, h2, h3, h4, h5, h6, p, figure, blockquote {
+  margin: 0;
+}
+h1, h2, h3, h4, h5, h6 {
+  font-size: inherit;
+  font-weight: inherit;
+}
+a {
+  color: inherit;
+}
+img, video {
+  height: auto;
+}
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+.payload-richtext > * {
+  margin: 0;
+}

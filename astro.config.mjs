@@ -4,6 +4,7 @@ import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
 import react from '@astrojs/react';
 import vercel from '@astrojs/vercel';
+import node from '@astrojs/node';
 
 /** @param {string} name */
 function requiredEnv(name) {
@@ -44,10 +45,43 @@ const cmsOrigin = requiredOrigin('CMS_ORIGIN');
 const siteOrigin = requiredOrigin('SITE_ORIGIN');
 const { locales, defaultLocale } = await discoverLocales(cmsOrigin);
 
+/** @param {string} path */
+async function cmsJson(path) {
+  const res = await fetch(`${cmsOrigin}${path}`, { signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error(`CMS ${path}: ${res.status} ${res.statusText}`);
+  return res.json();
+}
+
+// Redirects (CMS → Redirects) as permanent redirects; pages and sermons kept
+// out of search (their SEO tab) are left out of the sitemap.
+const redirects = Object.fromEntries(
+  /** @type {{ docs: { from: string, to: string }[] }} */ (await cmsJson('/api/redirects?limit=1000&depth=0')).docs.map((r) => [r.from, { status: /** @type {301} */ (301), destination: r.to }]),
+);
+const hiddenPaths = new Set(
+  (await Promise.all(['pages', 'sermons'].map(async (collection) => {
+    const res = await fetch(`${cmsOrigin}/api/${collection}?limit=1000&depth=0&where[noindex][equals]=true`);
+    if (!res.ok) return [];
+    return /** @type {{ docs: { slug: string, path?: string }[] }} */ (await res.json()).docs.map((doc) => doc.path ?? (doc.slug === 'home' ? '/' : `/${doc.slug}`));
+  }))).flat(),
+);
+
+// Pages rendered on request aren't found by the sitemap on its own: the
+// events page and every published event (payload-plugin-events) are added.
+const eventPaths = await (async () => {
+  const res = await fetch(`${cmsOrigin}/api/events?limit=1000&depth=0&where[noindex][not_equals]=true`);
+  if (res.status === 404) return [];
+  if (!res.ok) throw new Error(`CMS /api/events: ${res.status} ${res.statusText}`);
+  return /** @type {{ docs: { path: string }[] }} */ (await res.json()).docs.map((doc) => doc.path);
+})();
+const hasEventsPage = (/** @type {{ docs: unknown[] }} */ (await cmsJson('/api/pages?limit=1&depth=0&where[slug][equals]=events&where[noindex][not_equals]=true'))).docs.length > 0;
+
 // https://astro.build/config
 export default defineConfig({
   site: siteOrigin,
-  adapter: vercel(),
+  // LOCAL_SERVER=1: a Node server for local runs (and tunnels); otherwise Vercel.
+  adapter: process.env.LOCAL_SERVER ? node({ mode: 'standalone' }) : vercel(),
+  redirects,
+  trailingSlash: 'ignore',
   i18n: {
     locales,
     defaultLocale,
@@ -57,6 +91,11 @@ export default defineConfig({
   },
   integrations: [
     sitemap({
+      customPages: [...(hasEventsPage ? ["/events"] : []), ...eventPaths].map((path) => new URL(path, siteOrigin).toString()),
+      filter: (page) => {
+        const path = new URL(page).pathname.replace(/(.)\/$/, '$1');
+        return path !== '/preview' && !hiddenPaths.has(path);
+      },
       i18n: {
         defaultLocale,
         locales: Object.fromEntries(locales.map((locale) => [locale, locale])),
@@ -75,8 +114,10 @@ export default defineConfig({
     ssr: {
       noExternal: ['@good-shepherd-insights/website-components'],
     },
+    // Astro prerenders in its own Vite environment, which ssr.noExternal does not reach.
+    environments: { prerender: { resolve: { noExternal: ['@good-shepherd-insights/website-components'] } } },
     server: {
-      allowedHosts: ['website-template.goodshepherdinsights.com'],
+      allowedHosts: [new URL(siteOrigin).hostname],
     },
   },
 });

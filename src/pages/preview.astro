@@ -7,6 +7,9 @@ export const prerender = false;
 import PageView from "../components/PageView.astro";
 import PostView from "../components/PostView.astro";
 import { getPosts, getPreview } from "../lib/payload";
+import { sermonArticle } from "../lib/sermons";
+import { eventArticle } from "../lib/events";
+import { eventsTimeZone } from "../lib/payload";
 
 const params = Astro.url.searchParams;
 const result = await getPreview(params.get("collection"), params.get("slug"), params.get("locale"), params.get("token"));
@@ -24,4 +27,8 @@ Astro.response.headers.set("X-Robots-Tag", "noindex");
 ---
 {result.collection === "pages"
   ? <PageView locale={result.locale} slug={result.doc.slug} page={result.doc} site={result.site} />
-  : <PostView locale={result.locale} post={result.doc} posts={await getPosts(result.locale)} site={result.site} />}
+  : result.collection === "sermons"
+    ? <PageView locale={result.locale} slug={result.doc.slug} page={result.doc} collection="sermons" site={result.site} main={[{ section: sermonArticle(result.doc, result.site, result.locale)!, prefix: "doc" }]} />
+    : result.collection === "events"
+      ? <PageView locale={result.locale} slug={result.doc.slug} page={result.doc} collection="events" site={result.site} main={[{ section: await eventArticle(result.doc, result.site, result.locale, eventsTimeZone()), prefix: "doc" }]} />
+      : <PostView locale={result.locale} post={result.doc} posts={await getPosts(result.locale)} site={result.site} />}

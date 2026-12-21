@@ -7,7 +7,8 @@ export async function getStaticPaths() {
   if (!i18n) throw new Error("astro:config/client has no i18n config — check astro.config.mjs's i18n block.");
   const { defaultLocale } = i18n;
   const pages = await getPages(defaultLocale);
-  return pages.filter((page) => page.slug !== "home").map((page) => ({ params: { slug: page.slug } }));
+  // The events page renders on request (src/pages/events.astro).
+  return pages.filter((page) => page.slug !== "home" && page.slug !== "events").map((page) => ({ params: { slug: page.slug } }));
 }
 
 if (!i18n) throw new Error("astro:config/client has no i18n config — check astro.config.mjs's i18n block.");

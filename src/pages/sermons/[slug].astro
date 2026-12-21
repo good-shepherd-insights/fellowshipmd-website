@@ -1,0 +1,25 @@
+---
+import PageView from "../../components/PageView.astro";
+import { i18n } from "astro:config/client";
+import { getSermons, getSiteGlobals } from "../../lib/payload";
+import { sermonArticle } from "../../lib/sermons";
+
+export async function getStaticPaths() {
+  if (!i18n) throw new Error("astro:config/client has no i18n config — check astro.config.mjs's i18n block.");
+  const sermons = await getSermons(i18n.defaultLocale);
+  return sermons.map((sermon) => ({ params: { slug: sermon.slug }, props: { sermon } }));
+}
+
+if (!i18n) throw new Error("astro:config/client has no i18n config — check astro.config.mjs's i18n block.");
+const { sermon } = Astro.props;
+const site = await getSiteGlobals(i18n.defaultLocale);
+// A sermon without its own description gets the site's template (Site Globals → Sermons), filled in.
+const template = site.sermonLabels?.description?.trim();
+const filled = template && sermon.preachedOn
+  ? template.replaceAll("{title}", sermon.title).replaceAll("{date}", new Intl.DateTimeFormat(i18n.defaultLocale, { dateStyle: "long", timeZone: "UTC" }).format(new Date(sermon.preachedOn)))
+  : undefined;
+const article = sermonArticle(sermon, site, i18n.defaultLocale);
+if (!article) throw new Error(`Sermon "${sermon.slug}" has no playable video.`);
+---
+
+<PageView locale={i18n.defaultLocale} slug={sermon.slug} page={sermon} collection="sermons" site={site} description={sermon.meta?.description || sermon.summary || filled} main={[{ section: article, prefix: "doc" }]} />

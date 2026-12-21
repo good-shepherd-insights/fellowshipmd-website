@@ -1,11 +1,13 @@
 ---
 import PostView from "../../../components/PostView.astro";
+import { i18n } from "astro:config/client";
 import { getLocales } from "../../../lib/locales";
 import { getPosts, type Post } from "../../../lib/payload";
 
 export async function getStaticPaths() {
   const paths = [];
-  for (const locale of await getLocales()) {
+  // The default locale is served without a prefix (src/pages/news/[slug].astro).
+  for (const locale of (await getLocales()).filter((entry) => entry.code !== i18n?.defaultLocale)) {
     const posts = await getPosts(locale.code);
     for (const post of posts) paths.push({ params: { locale: locale.code, slug: post.slug }, props: { post, posts } });
   }

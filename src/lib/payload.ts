@@ -22,8 +22,24 @@ function curatedSections(entry: CuratedComponent): PageSection[] {
   return resolved.sections ?? [];
 }
 
+export interface PostalAddress { name?: string | null; street?: string | null; locality?: string | null; region?: string | null; postalCode?: string | null; country?: string | null }
+export interface Organization {
+  name: string;
+  alternateName?: string | null;
+  type: string;
+  description?: string | null;
+  email?: string | null;
+  telephone?: string | null;
+  address?: PostalAddress | null;
+  sameAs?: { url: string }[] | null;
+}
 export interface SiteGlobals {
   brand: { logo?: Media; logoAlt?: string; favicon?: Media };
+  organization?: Organization | null;
+  search?: { siteName?: string | null; titleSeparator?: string | null; defaultImage?: Media | null; noindex?: boolean | null } | null;
+  layout?: { designWidth?: number | null; scaleFrom?: number | null } | null;
+  sermonLabels?: { description?: string | null; play?: string | null; back?: string | null; backHref?: string | null; listTitle?: string | null } | null;
+  eventLabels?: { back?: string | null; backHref?: string | null; listTitle?: string | null; next?: string | null; when?: string | null; where?: string | null; add?: string | null; directions?: string | null; after?: string | null; rangeWord?: string | null; zone?: string | null } | null;
   components: CuratedComponent[];
   // Shown under every post, in order.
   postComponents?: CuratedComponent[];
@@ -36,12 +52,23 @@ export type PageSection = {
   [key: string]: unknown;
 };
 
-export type Page = {
+/** Search and sharing fields (CMS src/fields/seo.ts), on every page type. */
+export interface Seo {
+  meta?: { title?: string | null; description?: string | null; image?: Media | string | number | null } | null;
+  pageType?: string | null;
+  noindex?: boolean | null;
+  updatedAt?: string;
+  createdAt?: string;
+}
+
+export type Page = Seo & {
   id: string | number;
   slug: string;
   title: string;
   metadata: { titleTemplate: string };
   sections: PageSection[];
+  // Pages → Fluid layout: never scaled down to fit (Site Globals → Layout).
+  fluid?: boolean | null;
   // Global component ids (SiteGlobals.components[].component.id) to hide
   // on this page only — everything else there still renders.
   hiddenGlobalComponents?: (string | number)[];
@@ -82,6 +109,8 @@ function requiredOrigin(name: string): string {
 
 export const cmsOrigin = requiredOrigin("CMS_ORIGIN");
 export const globalSlug = requiredEnv("SITE_GLOBAL_SLUG");
+/** The church's time zone (IANA, e.g. America/New_York): what "today" means on the events pages. */
+export const eventsTimeZone = () => requiredEnv("EVENTS_TIME_ZONE");
 export const PAGE_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 function absolutizeSiteChromeUrls(page: SiteGlobals): SiteGlobals {
@@ -95,6 +124,7 @@ function absolutizeSiteChromeUrls(page: SiteGlobals): SiteGlobals {
   if (page.brand?.favicon?.url) {
     page.brand.favicon.url = new URL(page.brand.favicon.url, cmsOrigin).toString();
   }
+  absolutizeMediaUrls(page.search);
   for (const entry of [...(page.components ?? []), ...(page.postComponents ?? [])]) {
     for (const section of curatedSections(entry)) {
       absolutizeMediaUrls(section);
@@ -153,7 +183,8 @@ const hasText = (value: unknown) => typeof value === "string" && value.trim().le
 const hasMedia = (value: unknown): value is Media => {
   if (!value || typeof value !== "object") return false;
   const media = value as Partial<Media>;
-  return hasText(media.url) && typeof media.url === "string" && !media.url.startsWith("http") && typeof media.width === "number" && typeof media.height === "number";
+  // Images carry width and height; videos and other files carry a filename instead.
+  return hasText(media.url) && typeof media.url === "string" && !media.url.startsWith("http") && ((typeof media.width === "number" && typeof media.height === "number") || hasText((value as { filename?: unknown }).filename));
 };
 
 function isCompletePage(page: Page): boolean {
@@ -171,7 +202,8 @@ function hasLocalizedPageData(page: Page): boolean {
 async function fetchPages(locale: string, slug?: string): Promise<Page[]> {
   if (!PAGE_SLUG_PATTERN.test(locale)) return [];
 
-  const params = new URLSearchParams({ depth: "1", locale, "fallback-locale": "none", limit: "1000" });
+  // depth 2: sections' picked entries (people) arrive with their own media.
+  const params = new URLSearchParams({ depth: "2", locale, "fallback-locale": "none", limit: "1000" });
   if (slug) params.set("where[slug][equals]", slug);
   const res = await fetch(`${cmsOrigin}/api/pages?${params}`);
   if (!res.ok) throw new Error(`Failed to fetch Pages (locale "${locale}"): ${res.status} ${res.statusText}`);
@@ -232,6 +264,113 @@ export async function getPage(slug: string, locale: string): Promise<Page | null
   return (await fetchPages(locale, slug))[0] ?? null;
 }
 
+// Sermons (payload-plugin-sermons): published only, newest first.
+export type Sermon = Seo & {
+  id: string | number;
+  title: string;
+  slug: string;
+  path: string;
+  preachedOn: string;
+  video: { source: "youtube" | "vimeo" | "upload"; youtubeId?: string | null; vimeoId?: string | null; file?: Media | null };
+  thumbnail?: Media | null;
+  summary?: string | null;
+  speaker?: string | null;
+  passage?: string | null;
+  notes_html?: string | null;
+};
+
+async function fetchSermons(locale: string): Promise<Sermon[]> {
+  const sermons: Sermon[] = [];
+  for (let page = 1; ; page++) {
+    const params = new URLSearchParams({ depth: "1", locale, limit: "100", page: String(page), sort: "-preachedOn" });
+    const res = await fetch(`${cmsOrigin}/api/sermons?${params}`);
+    if (res.status === 404) return sermons;
+    if (!res.ok) throw new Error(`Failed to fetch Sermons (locale "${locale}"): ${res.status} ${res.statusText}`);
+    const data = await res.json() as { docs?: Sermon[]; hasNextPage?: boolean };
+    for (const sermon of data.docs ?? []) {
+      if (!hasText(sermon.title) || !hasText(sermon.slug)) continue;
+      absolutizeMediaUrls(sermon);
+      sermons.push(sermon);
+    }
+    if (!data.hasNextPage) return sermons;
+  }
+}
+const sermonsByLocale = new Map<string, Promise<Sermon[]>>();
+export function getSermons(locale: string): Promise<Sermon[]> {
+  if (import.meta.env.DEV) return fetchSermons(locale);
+  if (!sermonsByLocale.has(locale)) sermonsByLocale.set(locale, fetchSermons(locale));
+  return sermonsByLocale.get(locale)!;
+}
+
+/** A sermon's picture: its own thumbnail, else its YouTube video's. */
+export function sermonThumbnail(sermon: Sermon): { url: string; alt: string; width: number; height: number } | null {
+  if (sermon.thumbnail?.url) return { url: sermon.thumbnail.url, alt: sermon.thumbnail.alt, width: sermon.thumbnail.width, height: sermon.thumbnail.height };
+  if (sermon.video.source === "youtube" && sermon.video.youtubeId) return { url: `https://i.ytimg.com/vi/${sermon.video.youtubeId}/hqdefault.jpg`, alt: "", width: 480, height: 360 };
+  return null;
+}
+
+/** Fills each Latest sermons section with published sermons (the CMS stores only its settings). */
+export function withSermons<T extends { sections: PageSection[] }>(page: T, sermons: Sermon[], locale: string): T {
+  if (!page.sections.some((section) => section.blockType === "sermonList")) return page;
+  return {
+    ...page,
+    sections: page.sections.map((section) =>
+      section.blockType !== "sermonList"
+        ? section
+        : {
+            ...section,
+            locale,
+            items: sermons.slice(0, Number(section.limit) || sermons.length).flatMap((sermon) => {
+              const thumb = sermonThumbnail(sermon);
+              return thumb ? [{ title: sermon.title, path: sermon.path, preachedOn: sermon.preachedOn, speaker: sermon.speaker ?? null, thumbnailUrl: thumb.url, thumbnailAlt: thumb.alt }] : [];
+            }),
+          },
+    ),
+  };
+}
+
+// Events (payload-plugin-events): published only.
+export interface EventLocation { name: string; kind: "inPerson" | "online"; address?: string | null; url?: string | null }
+export type EventDoc = Seo & {
+  id: string | number;
+  title: string;
+  slug: string;
+  path: string;
+  repeatSummary?: string | null;
+  summary?: string | null;
+  description_html?: string | null;
+  image?: Media | null;
+  location?: EventLocation | string | null;
+  featured?: boolean | null;
+  cancelled?: boolean | null;
+};
+export interface Occurrence { id: string; date: string; start: string; end: string; allDay: boolean; timeZone: string; event: EventDoc }
+
+/** Every occurrence from..to (YYYY-MM-DD) of the published events, by start. */
+export async function getOccurrences(from: string, to: string): Promise<Occurrence[]> {
+  const res = await fetch(`${cmsOrigin}/api/events/occurrences?${new URLSearchParams({ from, to, limit: "2000" })}`);
+  if (!res.ok) throw new Error(`Failed to fetch event occurrences: ${res.status} ${res.statusText}`);
+  const list = ((await res.json()) as { occurrences: Occurrence[] }).occurrences;
+  for (const o of list) absolutizeMediaUrls(o.event);
+  return list;
+}
+
+export async function getEvent(slug: string, locale: string): Promise<EventDoc | null> {
+  if (!PAGE_SLUG_PATTERN.test(slug) || !PAGE_SLUG_PATTERN.test(locale)) return null;
+  const res = await fetch(`${cmsOrigin}/api/events?${new URLSearchParams({ "where[slug][equals]": slug, depth: "1", limit: "1", locale })}`);
+  if (!res.ok) throw new Error(`Failed to fetch event "${slug}": ${res.status} ${res.statusText}`);
+  const doc = ((await res.json()) as { docs?: EventDoc[] }).docs?.[0] ?? null;
+  if (doc) absolutizeMediaUrls(doc);
+  return doc;
+}
+
+export interface Redirect { from: string; to: string }
+export async function getRedirects(): Promise<Redirect[]> {
+  const res = await fetch(`${cmsOrigin}/api/redirects?limit=1000&depth=0`);
+  if (!res.ok) throw new Error(`Failed to fetch Redirects: ${res.status} ${res.statusText}`);
+  return ((await res.json()) as { docs?: Redirect[] }).docs ?? [];
+}
+
 // Preview only (src/pages/preview.astro): reads the latest draft of one page or
 // post by slug, plus the draft site global (with its global components), with
 // the editor's login token that the CMS put in the preview URL. Reports why it
@@ -239,10 +378,12 @@ export async function getPage(slug: string, locale: string): Promise<Page | null
 export type PreviewResult =
   | { ok: true; collection: "pages"; locale: string; doc: Page; site: SiteGlobals }
   | { ok: true; collection: "posts"; locale: string; doc: Post; site: SiteGlobals }
+  | { ok: true; collection: "sermons"; locale: string; doc: Sermon; site: SiteGlobals }
+  | { ok: true; collection: "events"; locale: string; doc: EventDoc; site: SiteGlobals }
   | { ok: false; reason: "expired" | "unavailable" };
 
 export async function getPreview(collection: string | null, slug: string | null, locale: string | null, token: string | null): Promise<PreviewResult> {
-  if ((collection !== "pages" && collection !== "posts") || !slug || !locale || !token) return { ok: false, reason: "expired" };
+  if ((collection !== "pages" && collection !== "posts" && collection !== "sermons" && collection !== "events") || !slug || !locale || !token) return { ok: false, reason: "expired" };
   const headers = { Authorization: `JWT ${token}` };
   const query = (depth: string) => new URLSearchParams({ draft: "true", depth, locale, "fallback-locale": "none" });
   try {
@@ -253,18 +394,19 @@ export async function getPreview(collection: string | null, slug: string | null,
     const me = await meRes.json() as { user?: unknown };
     if (!me.user) return { ok: false, reason: "expired" };
     const [docRes, siteRes] = await Promise.all([
-      fetch(`${cmsOrigin}/api/${collection}?${query("1")}&${new URLSearchParams({ "where[slug][equals]": slug, limit: "1" })}`, { headers }),
+      fetch(`${cmsOrigin}/api/${collection}?${query(collection === "pages" ? "2" : "1")}&${new URLSearchParams({ "where[slug][equals]": slug, limit: "1" })}`, { headers }),
       fetch(`${cmsOrigin}/api/globals/${globalSlug}?${query("2")}`, { headers }),
     ]);
     if ([docRes.status, siteRes.status].some((status) => status === 401 || status === 403)) return { ok: false, reason: "expired" };
     if (!docRes.ok || !siteRes.ok) return { ok: false, reason: "unavailable" };
-    const doc = ((await docRes.json()) as { docs?: (Page | Post)[] }).docs?.[0];
+    const doc = ((await docRes.json()) as { docs?: (Page | Post | Sermon | EventDoc)[] }).docs?.[0];
     if (!doc) return { ok: false, reason: "unavailable" };
     absolutizeMediaUrls(doc);
     const site = absolutizeSiteChromeUrls(await siteRes.json());
-    return collection === "pages"
-      ? { ok: true, collection, locale, doc: doc as Page, site }
-      : { ok: true, collection, locale, doc: doc as Post, site };
+    if (collection === "pages") return { ok: true, collection, locale, doc: doc as Page, site };
+    if (collection === "sermons") return { ok: true, collection, locale, doc: doc as unknown as Sermon, site };
+    if (collection === "events") return { ok: true, collection, locale, doc: doc as unknown as EventDoc, site };
+    return { ok: true, collection, locale, doc: doc as Post, site };
   } catch {
     return { ok: false, reason: "unavailable" };
   }
