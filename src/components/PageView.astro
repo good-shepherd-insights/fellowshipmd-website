@@ -70,7 +70,9 @@ const skipToContentLabel = "Skip to main content";
 // not array order. Adjust the `blockType === "navbar"` check below if
 // this project's real header component uses a different block type.
 const hiddenIds = new Set(("hiddenGlobalComponents" in content ? content.hiddenGlobalComponents ?? [] : []).map(String));
-const mainEntries = localize(Astro.props.main ?? shown.map((section, index) => ({ section, prefix: `sections.${index}` })));
+// A form that shows the church's address and email reads them from the site global's organization.
+const withContact = (section: PageSection): PageSection => (section.blockType === "form" && section.showContact ? { ...section, organization: site.organization } : section);
+const mainEntries = localize(Astro.props.main ?? shown.map((section, index) => ({ section: withContact(section), prefix: `sections.${index}` })));
 const globalSectionEntries = site.components.flatMap((entry, componentIndex) => {
   const resolved = entry.component;
   if (!resolved || typeof resolved !== "object") return [];
