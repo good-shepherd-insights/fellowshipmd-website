@@ -107,7 +107,8 @@ const scale = !Astro.props.fluid && site.layout?.designWidth && site.layout?.sca
           if (button) button.disabled = true;
           if (failed) failed.hidden = true;
           const data = new FormData(form);
-          const submissionData = [...data.keys()].map((field) => ({ field, value: data.getAll(field).map(String).join(", ") }));
+          // One entry per field: a checkbox group sends all its ticked values together.
+          const submissionData = [...new Set(data.keys())].map((field) => ({ field, value: data.getAll(field).map(String).join(", ") }));
           try {
             const res = await fetch(`${cms}/api/form-submissions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ form: form.dataset.formId, submissionData }) });
             if (!res.ok) throw new Error(String(res.status));
