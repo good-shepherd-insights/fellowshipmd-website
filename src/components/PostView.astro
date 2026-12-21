@@ -1,6 +1,6 @@
 ---
 import PageView from "./PageView.astro";
-import { getSiteGlobals, type PageSection, type Post } from "../lib/payload";
+import { getSiteGlobals, type PageSection, type Post, type SiteGlobals } from "../lib/payload";
 import { postArticle, postLatest, postPaths } from "../lib/posts";
 import { i18n } from "astro:config/client";
 
@@ -9,11 +9,13 @@ interface Props {
   post: Post;
   // Every post in this locale, newest first (for Latest News).
   posts: Post[];
+  // Preview passes the draft site global; the public build reads the published one.
+  site?: SiteGlobals;
 }
 
 const { locale, post, posts } = Astro.props;
 if (!i18n) throw new Error("astro:config/client has no i18n config — check astro.config.mjs's i18n block.");
-const site = await getSiteGlobals(locale);
+const site = Astro.props.site ?? await getSiteGlobals(locale);
 const shareUrl = new URL(Astro.url.pathname, Astro.site ?? Astro.url).toString();
 // "doc" paths live-sync from the post itself in the CMS preview.
 const main: { section: PageSection; prefix: string }[] = [
@@ -28,4 +30,4 @@ const latest = postLatest(post, posts, site.postLabels);
 if (latest) main.push({ section: latest, prefix: "latest" });
 ---
 
-<PageView locale={locale} slug={post.slug} page={post} collection="posts" description={post.excerpt} main={main} headHtml={post.headHtml ?? undefined} paths={await postPaths(post)} />
+<PageView locale={locale} slug={post.slug} page={post} collection="posts" description={post.excerpt} main={main} headHtml={post.headHtml ?? undefined} paths={await postPaths(post)} site={site} />

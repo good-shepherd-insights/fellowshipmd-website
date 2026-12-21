@@ -1,0 +1,15 @@
+---
+// The events page: rendered on request so the calendar's today, month and
+// view (?month=2027-01, ?view=list, ?day=2026-12-20) are always current.
+export const prerender = false;
+import PageView from "../components/PageView.astro";
+import { i18n } from "astro:config/client";
+import { getPage } from "../lib/payload";
+
+if (!i18n) throw new Error("astro:config/client has no i18n config — check astro.config.mjs's i18n block.");
+const page = await getPage("events", i18n.defaultLocale);
+if (!page) return new Response(null, { status: 404 });
+Astro.response.headers.set("Cache-Control", "public, max-age=0, s-maxage=300, stale-while-revalidate=3600");
+---
+
+<PageView locale={i18n.defaultLocale} slug="events" page={page} />

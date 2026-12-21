@@ -1,15 +1,17 @@
 ---
 import PageView from "../../components/PageView.astro";
+import { i18n } from "astro:config/client";
 import { getLocales } from "../../lib/locales";
 import { getPage, getPages, PAGE_SLUG_PATTERN } from "../../lib/payload";
 
 export async function getStaticPaths() {
   const locales = await getLocales();
   const paths = [];
-  for (const locale of locales) {
+  // The default locale is served without a prefix (src/pages/[slug].astro).
+  for (const locale of locales.filter((entry) => entry.code !== i18n?.defaultLocale)) {
     const pages = await getPages(locale.code);
     for (const page of pages) {
-      if (page.slug !== "home") paths.push({ params: { locale: locale.code, slug: page.slug } });
+      if (page.slug !== "home" && page.slug !== "events") paths.push({ params: { locale: locale.code, slug: page.slug } });
     }
   }
   return paths;

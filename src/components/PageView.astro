@@ -1,32 +1,59 @@
 ---
 import Layout from "../layouts/Layout.astro";
 import InlinePreviewBootstrap from "./InlinePreviewBootstrap.astro";
-import { getSiteGlobals, cmsOrigin as payloadURL, globalSlug as payloadGlobalSlug, type Page, type PageSection, type Post } from "../lib/payload";
+import { getSiteGlobals, cmsOrigin as payloadURL, globalSlug as payloadGlobalSlug, type Page, type PageSection, type Post, type SiteGlobals } from "../lib/payload";
 import { isSharedSection } from "@good-shepherd-insights/website-components/core";
 import { SectionRenderer } from "@good-shepherd-insights/website-components/react";
 import { i18n } from "astro:config/client";
 import { localizeLinks } from "../lib/links";
+import { eventsTimeZone, getSermons, withSermons, type EventDoc, type Sermon } from "../lib/payload";
+import { withEvents } from "../lib/events";
+import { pageDescription, pageImage, pageTitle } from "../lib/site";
+import { breadcrumbNode, buildGraph, organizationNode, peopleNodes, sermonListNodes, sermonVideoNode, webPageNode, websiteNode, type Crumb } from "../lib/seo/schema";
 
 // Posts render through this view too: PostView passes the post as `page`
 // and its fixed sections as `main` (each with its live-preview path prefix).
 interface Props {
   locale: string;
   slug: string;
-  page: Page | Post;
-  collection?: "pages" | "posts";
+  page: Page | Post | Sermon | EventDoc;
+  collection?: "pages" | "posts" | "sermons" | "events";
   description?: string;
   main?: { section: PageSection; prefix: string }[];
   headHtml?: string;
   paths?: { locale: string; path: string }[];
+  // Preview passes the draft site global; the public build reads the published one.
+  site?: SiteGlobals;
 }
 
 const { locale, page: content, collection = "pages" } = Astro.props;
-const site = await getSiteGlobals(locale);
+const site = Astro.props.site ?? await getSiteGlobals(locale);
 if (!i18n) throw new Error("astro:config/client has no i18n config — check astro.config.mjs's i18n block.");
 const { defaultLocale } = i18n;
 // Only the rendered copy: the preview saves from the raw data, so localized links must never reach the CMS.
 const localize = <T,>(data: T) => localizeLinks(data, locale, defaultLocale);
-const title = content.metadata.titleTemplate.replace("{title}", content.title);
+const pagePath = (locale === defaultLocale ? "" : "/" + locale) + "/" + (Astro.props.slug === "home" ? "" : Astro.props.slug);
+const page = "sections" in content && Array.isArray(content.sections)
+  ? await withEvents(withSermons(content as Page, await getSermons(locale), locale), Astro.url, pagePath, locale, (content as Page).sections.some((s) => s.blockType === "eventsCalendar") ? eventsTimeZone() : "UTC")
+  : content;
+const title = pageTitle(content as Page, site);
+const description = Astro.props.description ?? pageDescription(content as Page, site.organization?.description);
+const image = pageImage(content as Page);
+// Structured data: organization, website, this page, its breadcrumb, and what it shows.
+const base = new URL("/", Astro.site ?? Astro.url).toString();
+const canonical = new URL(Astro.url.pathname.replace(/(.)\/$/, "$1"), base).toString();
+const crumbs: Crumb[] = Astro.props.slug === "home" ? [] : [{ name: site.search?.siteName ?? site.organization?.name ?? "Home", url: base }, ...(collection === "sermons" && site.sermonLabels?.listTitle && site.sermonLabels.backHref ? [{ name: site.sermonLabels.listTitle, url: new URL(site.sermonLabels.backHref, base).toString() }] : []), ...(collection === "events" && site.eventLabels?.listTitle && site.eventLabels.backHref ? [{ name: site.eventLabels.listTitle, url: new URL(site.eventLabels.backHref, base).toString() }] : []), { name: content.title, url: canonical }];
+const shown = "sections" in page && Array.isArray(page.sections) ? page.sections : [];
+const video = collection === "sermons" ? sermonVideoNode(content as Sermon, site, base, canonical) : undefined;
+const jsonLd = buildGraph([
+  organizationNode(site, base),
+  websiteNode(site, base, locale),
+  webPageNode({ site, base, canonical, type: (content as Page).pageType ?? "WebPage", name: title, description, locale, image, crumbs, datePublished: (content as Page).createdAt, dateModified: (content as Page).updatedAt, mainEntity: video?.["@id"] }),
+  breadcrumbNode(canonical, crumbs),
+  ...peopleNodes(shown, site, base, canonical),
+  ...sermonListNodes(shown, base, canonical),
+  video,
+]);
 // Real, standard skip-navigation link text — not CMS content. A prior
 // "accessibility" global group backed this via a CMS field, but 4 of its
 // 5 fields were dead code (never read anywhere in this codebase) and the
@@ -42,7 +69,7 @@ const skipToContentLabel = "Skip to main content";
 // not array order. Adjust the `blockType === "navbar"` check below if
 // this project's real header component uses a different block type.
 const hiddenIds = new Set(("hiddenGlobalComponents" in content ? content.hiddenGlobalComponents ?? [] : []).map(String));
-const mainEntries = localize(Astro.props.main ?? ("sections" in content ? content.sections : []).map((section, index) => ({ section, prefix: `sections.${index}` })));
+const mainEntries = localize(Astro.props.main ?? shown.map((section, index) => ({ section, prefix: `sections.${index}` })));
 const globalSectionEntries = site.components.flatMap((entry, componentIndex) => {
   const resolved = entry.component;
   if (!resolved || typeof resolved !== "object") return [];
@@ -53,7 +80,7 @@ const navbarEntries = globalSectionEntries.filter(({ section }) => section.block
 const footerEntries = globalSectionEntries.filter(({ section }) => section.blockType !== "navbar");
 ---
 
-<Layout title={title} description={Astro.props.description ?? content.title} locale={locale} favicon={site.brand.favicon?.url} image={site.brand.logo?.url} imageAlt={site.brand.logoAlt ?? ""} jsonLd={{}} paths={Astro.props.paths}>
+<Layout title={title} description={description} locale={locale} site={site} image={image} ogType={collection === "sermons" ? "video.other" : "website"} noindex={Boolean((content as Page).noindex)} fluid={Boolean((content as Page).fluid)} jsonLd={jsonLd} paths={Astro.props.paths}>
   {Astro.props.headHtml && <Fragment slot="head" set:html={Astro.props.headHtml} />}
   <Fragment slot="navbar">
     {skipToContentLabel && <a class="skip-link" href="#main-content">{skipToContentLabel}</a>}
@@ -92,4 +119,4 @@ const footerEntries = globalSectionEntries.filter(({ section }) => section.block
   </Fragment>
 </Layout>
 
-<InlinePreviewBootstrap collection={collection} id={content.id} initialData={content} initialGlobalData={site} locale={locale} defaultLocale={defaultLocale} globalSlug={payloadGlobalSlug} />
+<InlinePreviewBootstrap collection={collection} initialData={content} initialGlobalData={site} locale={locale} defaultLocale={defaultLocale} globalSlug={payloadGlobalSlug} />
