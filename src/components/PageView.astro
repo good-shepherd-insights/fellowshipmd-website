@@ -8,7 +8,7 @@ import { i18n } from "astro:config/client";
 import { localizeLinks } from "../lib/links";
 import { eventsTimeZone, getSermons, withSermons, type EventDoc, type Sermon } from "../lib/payload";
 import { withEvents } from "../lib/events";
-import { pageDescription, pageImage, pageTitle } from "../lib/site";
+import { pageDescription, pageImage, pageTitle, shareImageOf } from "../lib/site";
 import { breadcrumbNode, buildGraph, organizationNode, peopleNodes, sermonListNodes, sermonVideoNode, webPageNode, websiteNode, type Crumb } from "../lib/seo/schema";
 
 // Posts render through this view too: PostView passes the post as `page`
@@ -38,7 +38,8 @@ const page = "sections" in content && Array.isArray(content.sections)
   : content;
 const title = pageTitle(content as Page, site);
 const description = Astro.props.description ?? pageDescription(content as Page, site.organization?.description);
-const image = pageImage(content as Page);
+// Posts have no share-image card; the other page types ask the CMS for theirs.
+const image = (collection !== "posts" && content.id ? await shareImageOf(collection, content.id, locale) : null) ?? pageImage(content as Page);
 // Structured data: organization, website, this page, its breadcrumb, and what it shows.
 const base = new URL("/", Astro.site ?? Astro.url).toString();
 const canonical = new URL(Astro.url.pathname.replace(/(.)\/$/, "$1"), base).toString();

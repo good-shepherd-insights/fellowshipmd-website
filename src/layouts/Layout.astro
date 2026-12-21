@@ -11,7 +11,7 @@ interface Props {
   description: string;
   locale: string;
   site: SiteGlobals;
-  image?: Media | null;
+  image?: (Media & { type?: string }) | null;
   ogType?: string;
   noindex?: boolean;
   fluid?: boolean;
@@ -59,6 +59,7 @@ const scale = !Astro.props.fluid && site.layout?.designWidth && site.layout?.sca
     <meta property="og:url" content={canonical} />
     <meta property="og:locale" content={locale} />
     {share && <meta property="og:image" content={share.url} />}
+    {share && "type" in share && share.type && <meta property="og:image:type" content={share.type} />}
     {share?.width && <meta property="og:image:width" content={String(share.width)} />}
     {share?.height && <meta property="og:image:height" content={String(share.height)} />}
     {share?.alt && <meta property="og:image:alt" content={share.alt} />}

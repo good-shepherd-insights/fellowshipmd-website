@@ -16,12 +16,15 @@ orphaned frontend fields without a CMS source, no CMS fields nothing reads.
 | favicon | `brand.favicon.url` | Payload: SiteGlobals.brand.favicon |
 | robots meta | always `index, follow` (astro-seo default; no noindex/nofollow set anywhere) | Frontend (policy, not content) |
 
-**Gap:** description and social-image rows previously mapped to
-`hero.subhead`/`hero.image`/`footer.tagline` — fields that belonged to the
-removed tenant section set and exist in neither schema. `PageView.astro`
-passes `page.title` as the description and the brand logo as the social
-image; when a project registers its own blocks it should map its own
-description/social-image fields here.
+### Share image (og:image / twitter:image)
+
+| Output | Source | Owner |
+|---|---|---|
+| og:image, twitter:image, og:image:width/height/type/alt | `shareImageOf()` in `src/lib/site.ts`: `GET <CMS_ORIGIN>/api/og-image/resolve?collection&id&locale` for pages, events and sermons | Payload: `@good-shepherd-insights/payload-plugin-og-image`, set up in the CMS's `src/og/shareImages.ts` |
+| ...the resolved image is | the document's own `meta.image` (Search and sharing) if set; else a 1200x630 PNG card the plugin draws on publish (headline, eyebrow, logo, footer; photo template when the event or sermon has a photo at least 630px tall); else the plugin's Share Images global `defaultImage` | Payload: Page/Event/Sermon `meta.image`, `ogImage.*`; global `og-image-settings` |
+| fallback when the CMS returns nothing | the document's `meta.image`, then Site Globals `search.defaultImage` (`src/layouts/Layout.astro`) | Payload: SiteGlobals.search.defaultImage |
+
+Generated cards are stored in the CMS's `og-images` upload collection (Vercel Blob). Posts have no card; they use `meta.image`/the default.
 
 ## JSON-LD graph (src/lib/seo/*.ts, rendered in Layout.astro)
 
@@ -98,12 +101,6 @@ them the moment the field exists; until then they're correctly omitted
 fabricating placeholder values, per the skill: "do not fabricate
 content-specific facts in code").
 
-- **Dedicated social-share image.** Currently the brand logo is used for
-  og:image/twitter:image. A `metadata.socialImage` field on the Payload
-  site global (same `Media` upload shape as any project image) would let
-  an editor pick a purpose-built share image without changing page content.
-  Wiring change needed if added: swap the social-image source in
-  `src/components/PageView.astro`.
 - **Organization address / contact / social profiles (`sameAs`).** No
   fields exist in the site global for a mailing address, phone, email, or
   social media profile URLs. Adding an `organization` group (address
