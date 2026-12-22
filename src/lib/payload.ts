@@ -290,6 +290,7 @@ async function fetchSermons(locale: string): Promise<Sermon[]> {
     for (const sermon of data.docs ?? []) {
       if (!hasText(sermon.title) || !hasText(sermon.slug)) continue;
       absolutizeMediaUrls(sermon);
+      if (!sermon.thumbnail?.url && sermon.video.source === "youtube" && sermon.video.youtubeId) sermon.thumbnail = await youtubeFrame(sermon.video.youtubeId);
       sermons.push(sermon);
     }
     if (!data.hasNextPage) return sermons;
@@ -302,10 +303,20 @@ export function getSermons(locale: string): Promise<Sermon[]> {
   return sermonsByLocale.get(locale)!;
 }
 
-/** A sermon's picture: its own thumbnail, else its YouTube video's. */
+/**
+ * A still from the YouTube video itself, about a quarter of the way in: the
+ * channel's own thumbnail (hqdefault) is its logo. HD when YouTube has made one.
+ */
+async function youtubeFrame(id: string): Promise<Media> {
+  const hd = `https://i.ytimg.com/vi/${id}/maxres1.jpg`;
+  const ok = await fetch(hd, { method: "HEAD" }).then((res) => res.ok, () => false);
+  return ok ? { url: hd, alt: "", width: 1280, height: 720 } : { url: `https://i.ytimg.com/vi/${id}/hq1.jpg`, alt: "", width: 480, height: 360 };
+}
+
+/** A sermon's picture: its own thumbnail, else a still from its YouTube video. */
 export function sermonThumbnail(sermon: Sermon): { url: string; alt: string; width: number; height: number } | null {
   if (sermon.thumbnail?.url) return { url: sermon.thumbnail.url, alt: sermon.thumbnail.alt, width: sermon.thumbnail.width, height: sermon.thumbnail.height };
-  if (sermon.video.source === "youtube" && sermon.video.youtubeId) return { url: `https://i.ytimg.com/vi/${sermon.video.youtubeId}/hqdefault.jpg`, alt: "", width: 480, height: 360 };
+  if (sermon.video.source === "youtube" && sermon.video.youtubeId) return { url: `https://i.ytimg.com/vi/${sermon.video.youtubeId}/hq1.jpg`, alt: "", width: 480, height: 360 };
   return null;
 }
 
