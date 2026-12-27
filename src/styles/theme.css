@@ -43,3 +43,22 @@ button, input, select, textarea {
 .payload-richtext > * {
   margin: 0;
 }
+/* Pages that aren't scaled to fit (Pages → Fluid) keep the menu button until
+   the full menu fits beside the centred logo. */
+@media (min-width: 768px) and (max-width: 1399px) {
+  body:not([data-scale-from]) .wct-navbar-inner {
+    grid-template-columns: auto 1fr;
+  }
+  body:not([data-scale-from]) .wct-navbar-nav,
+  body:not([data-scale-from]) .wct-navbar-socials {
+    display: none;
+  }
+  body:not([data-scale-from]) .wct-navbar-logo {
+    order: 1;
+    justify-self: auto;
+  }
+  body:not([data-scale-from]) .wct-navbar-toggle,
+  body:not([data-scale-from]) .wct-navbar-mobile:not([hidden]) {
+    display: block;
+  }
+}
