@@ -89,7 +89,8 @@ const scale = !Astro.props.fluid && site.layout?.designWidth && site.layout?.sca
       <script is:inline>
         (() => {
           const b = document.body, from = Number(b.dataset.scaleFrom), width = Number(b.dataset.designWidth);
-          const fit = () => { const w = document.documentElement.clientWidth; b.style.zoom = w >= from && w < width ? String(w / width) : ""; };
+          // The lower bound uses the window width, as the CSS breakpoints do; the scale uses the width without the scrollbar.
+          const fit = () => { const w = document.documentElement.clientWidth; b.style.zoom = innerWidth >= from && w < width ? String(w / width) : ""; };
           fit();
           addEventListener("resize", fit);
         })();
